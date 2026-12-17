@@ -492,3 +492,147 @@ export function evaluateBlueZoneHazard(
     damageTaken,
   };
 }
+
+const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** Generate a 4-character uppercase Room Code like X7K2. */
+export function generateRoomCode(rng: () => number = Math.random): string {
+  let code = '';
+  for (let i = 0; i < 4; i++) {
+    const idx = Math.floor(rng() * ROOM_CODE_CHARS.length);
+    code += ROOM_CODE_CHARS[Math.min(ROOM_CODE_CHARS.length - 1, Math.max(0, idx))];
+  }
+  return code;
+}
+
+/** Sanitize and validate a 4-character Room Code matching firebase-blueprint.json pattern ^[A-Z0-9]{4}$. */
+export function sanitizeRoomCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+}
+
+/** Sanitize player callsign matching firebase-blueprint.json maxLength 24. */
+export function sanitizePlayerName(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').slice(0, 24);
+}
+
+/**
+ * Compute multiplayer damage with armor absorbing 40% of incoming damage first
+ * (capped by remaining armor), and the rest deducted from HP.
+ */
+export function calculateArmorAbsorbedDamage(
+  currentHp: number,
+  currentArmor: number,
+  weaponDamage: number,
+): {
+  nextHp: number;
+  nextArmor: number;
+  hpDamage: number;
+  armorAbsorbed: number;
+  eliminated: boolean;
+} {
+  const safeDamage = Math.max(0, weaponDamage);
+  const safeArmor = Math.max(0, currentArmor);
+  const safeHp = Math.max(0, currentHp);
+
+  // Armor absorbs up to 40% of incoming weapon damage
+  const desiredAbsorb = Math.round(safeDamage * 0.4);
+  const armorAbsorbed = Math.min(safeArmor, desiredAbsorb);
+  const hpDamage = Math.max(0, safeDamage - armorAbsorbed);
+
+  const nextArmor = Math.max(0, Math.round(safeArmor - armorAbsorbed));
+  const nextHp = Math.max(0, Math.round(safeHp - hpDamage));
+
+  return {
+    nextHp,
+    nextArmor,
+    hpDamage,
+    armorAbsorbed,
+    eliminated: safeHp > 0 && nextHp <= 0,
+  };
+}
+
+export interface MultiplayerTargetMatch {
+  player: {
+    uid: string;
+    name: string;
+    lat: number;
+    lng: number;
+    hp: number;
+    armor: number;
+    isAlive: boolean;
+  };
+  distanceMeters: number;
+  bearingDeg: number;
+  angleDiffDeg: number;
+}
+
+/**
+ * Find the closest alive opponent standing within ±15° of the shooter's current compass bearing
+ * and within 50 meters (Haversine).
+ */
+export function findMultiplayerHitTarget<
+  T extends {
+    uid: string;
+    name: string;
+    lat: number;
+    lng: number;
+    hp: number;
+    armor: number;
+    isAlive: boolean;
+  },
+>(
+  shooterUid: string,
+  shooterCoords: Coordinates,
+  shooterHeadingDeg: number,
+  players: T[],
+  maxAngleDiffDeg: number = 15,
+  maxDistanceMeters: number = 50,
+): (MultiplayerTargetMatch & { player: T }) | null {
+  let best: (MultiplayerTargetMatch & { player: T }) | null = null;
+
+  for (const candidate of players) {
+    if (candidate.uid === shooterUid || !candidate.isAlive || candidate.hp <= 0) {
+      continue;
+    }
+
+    const distanceMeters = haversineDistanceMeters(shooterCoords, {
+      lat: candidate.lat,
+      lng: candidate.lng,
+    });
+    if (distanceMeters > maxDistanceMeters) continue;
+
+    // If opponent is literally on top of shooter (< 0.5m), treat as aligned
+    let bearingDeg = shooterHeadingDeg;
+    let angleDiffDeg = 0;
+    if (distanceMeters >= 0.5) {
+      const lat1 = (shooterCoords.lat * Math.PI) / 180;
+      const lat2 = (candidate.lat * Math.PI) / 180;
+      const dLng = ((candidate.lng - shooterCoords.lng) * Math.PI) / 180;
+      const y = Math.sin(dLng) * Math.cos(lat2);
+      const x =
+        Math.cos(lat1) * Math.sin(lat2) -
+        Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+      bearingDeg = (((Math.atan2(y, x) * 180) / Math.PI) + 360) % 360;
+      const rawDiff = ((bearingDeg - ((shooterHeadingDeg % 360) + 360) % 360) + 360) % 360;
+      angleDiffDeg = rawDiff > 180 ? Math.abs(rawDiff - 360) : Math.abs(rawDiff);
+    }
+
+    if (angleDiffDeg > maxAngleDiffDeg) continue;
+
+    if (
+      !best ||
+      angleDiffDeg < best.angleDiffDeg - 2 ||
+      (Math.abs(angleDiffDeg - best.angleDiffDeg) <= 2 && distanceMeters < best.distanceMeters)
+    ) {
+      best = {
+        player: candidate,
+        distanceMeters,
+        bearingDeg,
+        angleDiffDeg,
+      };
+    }
+  }
+
+  return best;
+}
+

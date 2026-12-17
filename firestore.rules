@@ -1,0 +1,315 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 4 && code.matches('^[A-Z0-9]{4}$');
+    }
+
+    function isValidLat(v) {
+      return v is number && v >= -90 && v <= 90;
+    }
+
+    function isValidLng(v) {
+      return v is number && v >= -180 && v <= 180;
+    }
+
+    function isValidWeapon(w) {
+      return w is string && w.size() <= 16 && w in ['pistol', 'akm', 'm416', 'awm'];
+    }
+
+    function isRoomMember(roomId) {
+      return exists(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid));
+    }
+
+    function isRoomHost(roomId) {
+      return exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+        get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid;
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll([
+          'code', 'hostId', 'status',
+          'zoneCenterLat', 'zoneCenterLng', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink',
+          'winnerId', 'winnerName', 'playerCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'hostId', 'status',
+          'zoneCenterLat', 'zoneCenterLng', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink',
+          'winnerId', 'winnerName', 'playerCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidRoomCode(data.code) &&
+        data.code == roomId &&
+        data.hostId is string && data.hostId.size() >= 1 && data.hostId.size() <= 128 &&
+        data.status is string && data.status.size() <= 16 && data.status in ['lobby', 'playing', 'finished'] &&
+        isValidLat(data.zoneCenterLat) &&
+        isValidLng(data.zoneCenterLng) &&
+        data.zoneRadius is number && data.zoneRadius >= 0 && data.zoneRadius <= 1000 &&
+        data.zonePhase is number && data.zonePhase >= 1 && data.zonePhase <= 20 &&
+        data.secondsUntilNextShrink is number && data.secondsUntilNextShrink >= 0 && data.secondsUntilNextShrink <= 300 &&
+        data.winnerId is string && data.winnerId.size() <= 128 &&
+        data.winnerName is string && data.winnerName.size() <= 24 &&
+        data.playerCount is number && data.playerCount >= 1 && data.playerCount <= 50 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoomPlayer(data, playerId) {
+      return data.keys().hasAll([
+          'uid', 'name', 'isHost', 'lat', 'lng', 'heading',
+          'hp', 'armor', 'weapon', 'isAlive', 'eliminations', 'joinedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'isHost', 'lat', 'lng', 'heading',
+          'hp', 'armor', 'weapon', 'isAlive', 'eliminations', 'joinedAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == playerId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 24 &&
+        data.isHost is bool &&
+        isValidLat(data.lat) &&
+        isValidLng(data.lng) &&
+        data.heading is number && data.heading >= 0 && data.heading <= 360 &&
+        data.hp is number && data.hp >= 0 && data.hp <= 100 &&
+        data.armor is number && data.armor >= 0 && data.armor <= 100 &&
+        isValidWeapon(data.weapon) &&
+        data.isAlive is bool &&
+        data.eliminations is number && data.eliminations >= 0 && data.eliminations <= 100 &&
+        data.joinedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoomLoot(data, lootId) {
+      return data.keys().hasAll([
+          'id', 'name', 'category', 'rarity', 'weaponId',
+          'armorAmount', 'ammoAmount', 'lat', 'lng',
+          'taken', 'takenBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'category', 'rarity', 'weaponId',
+          'armorAmount', 'ammoAmount', 'lat', 'lng',
+          'taken', 'takenBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 32 && data.id == lootId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+        data.category is string && data.category.size() <= 16 && data.category in ['weapon', 'armor', 'medkit', 'ammo'] &&
+        data.rarity is string && data.rarity.size() <= 16 && data.rarity in ['common', 'rare', 'epic', 'legendary'] &&
+        data.weaponId is string && data.weaponId.size() <= 16 && data.weaponId in ['', 'pistol', 'akm', 'm416', 'awm'] &&
+        data.armorAmount is number && data.armorAmount >= 0 && data.armorAmount <= 100 &&
+        data.ammoAmount is number && data.ammoAmount >= 0 && data.ammoAmount <= 200 &&
+        isValidLat(data.lat) &&
+        isValidLng(data.lng) &&
+        data.taken is bool &&
+        data.takenBy is string && data.takenBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidKillFeedEvent(data) {
+      return data.keys().hasAll(['text', 'kind', 'actorId', 'targetId', 'weapon', 'createdAt']) &&
+        data.keys().hasOnly(['text', 'kind', 'actorId', 'targetId', 'weapon', 'createdAt']) &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 140 &&
+        data.kind is string && data.kind.size() <= 16 && data.kind in ['hit', 'elimination', 'loot', 'zone', 'system'] &&
+        data.actorId is string && data.actorId.size() >= 1 && data.actorId.size() <= 128 &&
+        data.targetId is string && data.targetId.size() <= 128 &&
+        data.weapon is string && data.weapon.size() <= 24 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Rooms Collection ---
+    match /rooms/{roomId} {
+      // Players fetch a room directly by its 4-character Room Code; global list scraping is denied.
+      allow get: if isSignedIn() && isValidRoomCode(roomId);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        isValidRoomCode(roomId) &&
+        isValidRoom(incoming(), roomId) &&
+        incoming().hostId == request.auth.uid &&
+        incoming().status == 'lobby' &&
+        incoming().winnerId == '' &&
+        incoming().winnerName == '' &&
+        incoming().playerCount == 1 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidRoomCode(roomId) &&
+        isValidRoom(incoming(), roomId) &&
+        // Terminal State Locking: finished rooms cannot be mutated
+        existing().status != 'finished' &&
+        // Immortal fields
+        incoming().code == existing().code &&
+        incoming().hostId == existing().hostId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Host starts match (lobby -> playing)
+          (
+            existing().hostId == request.auth.uid &&
+            existing().status == 'lobby' &&
+            incoming().status == 'playing' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'zoneCenterLat', 'zoneCenterLng', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink', 'updatedAt'])
+          ) ||
+          // Action 2: Host syncs Blue Zone shrink state
+          (
+            existing().hostId == request.auth.uid &&
+            existing().status == 'playing' &&
+            incoming().status == 'playing' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['zoneRadius', 'zonePhase', 'secondsUntilNextShrink', 'updatedAt'])
+          ) ||
+          // Action 3: Joining player atomically increments playerCount while creating player doc
+          (
+            existing().status == 'lobby' &&
+            incoming().status == 'lobby' &&
+            incoming().playerCount == existing().playerCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid))
+          ) ||
+          // Action 4: Host or surviving member declares Victory (playing -> finished)
+          (
+            existing().status == 'playing' &&
+            incoming().status == 'finished' &&
+            incoming().winnerId.size() >= 1 &&
+            incoming().winnerName.size() >= 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerId', 'winnerName', 'updatedAt']) &&
+            isRoomMember(roomId)
+          )
+        );
+
+      allow delete: if false;
+
+      // --- Players Subcollection ---
+      match /players/{playerId} {
+        allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(playerId) &&
+          (request.auth.uid == playerId || isRoomMember(roomId) || isRoomHost(roomId));
+
+        allow list: if isSignedIn() && isValidRoomCode(roomId) &&
+          (isRoomMember(roomId) || isRoomHost(roomId)) &&
+          resource.data.uid is string;
+
+        allow create: if isSignedIn() &&
+          isValidRoomCode(roomId) &&
+          isValidId(playerId) &&
+          isValidRoomPlayer(incoming(), playerId) &&
+          playerId == request.auth.uid &&
+          incoming().hp == 100 &&
+          incoming().isAlive == true &&
+          incoming().eliminations == 0 &&
+          incoming().joinedAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+          get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'lobby' &&
+          incoming().isHost == (get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid);
+
+        allow update: if isSignedIn() &&
+          isValidRoomCode(roomId) &&
+          isValidId(playerId) &&
+          isValidRoomPlayer(incoming(), playerId) &&
+          incoming().uid == existing().uid &&
+          incoming().isHost == existing().isHost &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+          get(/databases/$(database)/documents/rooms/$(roomId)).data.status != 'finished' && (
+            // Action 1: Self telemetry / weapon / heal / zone damage update
+            (
+              request.auth.uid == playerId &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'lat', 'lng', 'heading', 'hp', 'armor', 'weapon', 'isAlive', 'eliminations', 'updatedAt'
+              ])
+            ) ||
+            // Action 2: Opponent hit registration (only reduce HP/armor, cannot heal or alter weapon/coords)
+            (
+              request.auth.uid != playerId &&
+              existing().isAlive == true &&
+              incoming().hp <= existing().hp &&
+              incoming().armor <= existing().armor &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['hp', 'armor', 'isAlive', 'updatedAt']) &&
+              isRoomMember(roomId)
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // --- Loot Subcollection ---
+      match /loot/{lootId} {
+        allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(lootId) &&
+          (isRoomMember(roomId) || isRoomHost(roomId));
+
+        allow list: if isSignedIn() && isValidRoomCode(roomId) &&
+          (isRoomMember(roomId) || isRoomHost(roomId)) &&
+          resource.data.id is string;
+
+        allow create: if isSignedIn() &&
+          isValidRoomCode(roomId) &&
+          isValidId(lootId) &&
+          isValidRoomLoot(incoming(), lootId) &&
+          incoming().taken == false &&
+          incoming().takenBy == '' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isRoomHost(roomId);
+
+        allow update: if isSignedIn() &&
+          isValidRoomCode(roomId) &&
+          isValidId(lootId) &&
+          isValidRoomLoot(incoming(), lootId) &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().taken == false &&
+          incoming().taken == true &&
+          incoming().takenBy == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['taken', 'takenBy', 'updatedAt']) &&
+          isRoomMember(roomId);
+
+        allow delete: if false;
+      }
+
+      // --- Kill Feed Events Subcollection ---
+      match /events/{eventId} {
+        allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(eventId) &&
+          (isRoomMember(roomId) || isRoomHost(roomId));
+
+        allow list: if isSignedIn() && isValidRoomCode(roomId) &&
+          (isRoomMember(roomId) || isRoomHost(roomId)) &&
+          resource.data.actorId is string;
+
+        allow create: if isSignedIn() &&
+          isValidRoomCode(roomId) &&
+          isValidId(eventId) &&
+          isValidKillFeedEvent(incoming()) &&
+          incoming().actorId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          isRoomMember(roomId);
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

@@ -1,5 +1,3 @@
-export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
-
 export type WeaponId = 'pistol' | 'akm' | 'm416' | 'awm';
 
 export type LootCategory = 'weapon' | 'armor' | 'medkit' | 'ammo';
@@ -123,6 +121,38 @@ export interface PlayerState {
   shotsFired: number;
   damageDealt: number;
   lootCollected: number;
+}
+
+export type GamePhase = 'title' | 'lobby' | 'playing' | 'paused' | 'gameover';
+
+export type RoomStatus = 'lobby' | 'playing' | 'finished';
+
+export interface MultiplayerRoom {
+  code: string;
+  hostId: string;
+  status: RoomStatus;
+  zoneCenterLat: number;
+  zoneCenterLng: number;
+  zoneRadius: number;
+  zonePhase: number;
+  secondsUntilNextShrink: number;
+  winnerId: string;
+  winnerName: string;
+  playerCount: number;
+}
+
+export interface RemotePlayer {
+  uid: string;
+  name: string;
+  isHost: boolean;
+  lat: number;
+  lng: number;
+  heading: number;
+  hp: number;
+  armor: number;
+  weapon: WeaponId;
+  isAlive: boolean;
+  eliminations: number;
 }
 
 export type AiModelStatus = 'idle' | 'loading' | 'ready' | 'error';

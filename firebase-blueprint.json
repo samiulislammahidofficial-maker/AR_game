@@ -1,0 +1,309 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Room",
+      "description": "A real-time AR Battle Royale multiplayer room identified by a 4-character Room Code.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[A-Z0-9]{4}$",
+          "description": "4-character uppercase room code."
+        },
+        "hostId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the match host."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["lobby", "playing", "finished"],
+          "description": "Lifecycle phase of the multiplayer match."
+        },
+        "zoneCenterLat": {
+          "type": "number",
+          "description": "Latitude of the synced Blue Zone center."
+        },
+        "zoneCenterLng": {
+          "type": "number",
+          "description": "Longitude of the synced Blue Zone center."
+        },
+        "zoneRadius": {
+          "type": "number",
+          "description": "Current safe zone radius in meters."
+        },
+        "zonePhase": {
+          "type": "number",
+          "description": "Current shrink phase counter."
+        },
+        "secondsUntilNextShrink": {
+          "type": "number",
+          "description": "Seconds remaining until next 15m radius shrink."
+        },
+        "winnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the last surviving player when finished."
+        },
+        "winnerName": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Display name of the winner."
+        },
+        "playerCount": {
+          "type": "number",
+          "description": "Total players who joined the room."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last room update."
+        }
+      },
+      "required": [
+        "code",
+        "hostId",
+        "status",
+        "zoneCenterLat",
+        "zoneCenterLng",
+        "zoneRadius",
+        "zonePhase",
+        "secondsUntilNextShrink",
+        "winnerId",
+        "winnerName",
+        "playerCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Live GPS, compass, vitals, and weapon state for a player inside a room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the player."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Player display callsign."
+        },
+        "isHost": {
+          "type": "boolean",
+          "description": "Whether this player created the room."
+        },
+        "lat": {
+          "type": "number",
+          "description": "Current GPS latitude."
+        },
+        "lng": {
+          "type": "number",
+          "description": "Current GPS longitude."
+        },
+        "heading": {
+          "type": "number",
+          "description": "Compass heading in degrees [0, 360)."
+        },
+        "hp": {
+          "type": "number",
+          "description": "Current health points (0 to 100)."
+        },
+        "armor": {
+          "type": "number",
+          "description": "Current armor durability (0 to 100)."
+        },
+        "weapon": {
+          "type": "string",
+          "enum": ["pistol", "akm", "m416", "awm"],
+          "description": "Active equipped weapon ID."
+        },
+        "isAlive": {
+          "type": "boolean",
+          "description": "True while hp > 0."
+        },
+        "eliminations": {
+          "type": "number",
+          "description": "Confirmed eliminations in this match."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when player joined."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last player state update."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "isHost",
+        "lat",
+        "lng",
+        "heading",
+        "hp",
+        "armor",
+        "weapon",
+        "isAlive",
+        "eliminations",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "RoomLoot": {
+      "title": "RoomLoot",
+      "description": "A synchronized AR loot drop placed around the room's starting zone.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique loot document identifier."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display name of the loot item."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["weapon", "armor", "medkit", "ammo"],
+          "description": "Category of the loot drop."
+        },
+        "rarity": {
+          "type": "string",
+          "enum": ["common", "rare", "epic", "legendary"],
+          "description": "Rarity tier for AR visual styling."
+        },
+        "weaponId": {
+          "type": "string",
+          "enum": ["", "pistol", "akm", "m416", "awm"],
+          "description": "Weapon ID if category is weapon, otherwise empty string."
+        },
+        "armorAmount": {
+          "type": "number",
+          "description": "Armor restored if category is armor."
+        },
+        "ammoAmount": {
+          "type": "number",
+          "description": "Reserve ammo granted if category is ammo."
+        },
+        "lat": {
+          "type": "number",
+          "description": "Loot GPS latitude."
+        },
+        "lng": {
+          "type": "number",
+          "description": "Loot GPS longitude."
+        },
+        "taken": {
+          "type": "boolean",
+          "description": "True once picked up by any player."
+        },
+        "takenBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of player who claimed the loot, or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when spawned."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "category",
+        "rarity",
+        "weaponId",
+        "armorAmount",
+        "ammoAmount",
+        "lat",
+        "lng",
+        "taken",
+        "takenBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KillFeedEvent": {
+      "title": "KillFeedEvent",
+      "description": "Broadcast combat, elimination, loot, or zone event in a room's live feed.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Human-readable event message."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["hit", "elimination", "loot", "zone", "system"],
+          "description": "Event category."
+        },
+        "actorId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the player who triggered the event."
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the target player if applicable, else empty string."
+        },
+        "weapon": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Weapon name involved, or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when broadcast."
+        }
+      },
+      "required": ["text", "kind", "actorId", "targetId", "weapon", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Multiplayer match rooms keyed by 4-character Room Code."
+    },
+    "/rooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Players participating in a room with live GPS, heading, vitals, and weapon state."
+    },
+    "/rooms/{roomId}/loot/{lootId}": {
+      "schema": { "$ref": "#/entities/RoomLoot" },
+      "description": "Synchronized AR loot items for a room; marked taken=true when collected."
+    },
+    "/rooms/{roomId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/KillFeedEvent" },
+      "description": "Immutable broadcast kill feed and match notifications for a room."
+    }
+  }
+}

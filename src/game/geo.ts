@@ -125,10 +125,10 @@ export function projectLootItems(
       // Map [-fovHalfDeg, +fovHalfDeg] -> [12%, 88%] horizontally so markers don't clip screen edges
       const screenXPercent = 50 + (deltaAngleDeg / fovHalfDeg) * 38;
 
-      // Slightly lower on viewport when very close (ground-level feel), near horizon when far
+      // Ground-plane perspective below eye-level crosshair (50%): 58% far -> 66% near
       const clampedDist = Math.min(50, Math.max(0, distanceMeters));
       const proximity = 1 - clampedDist / 50; // 0 when 50m away, 1 when 0m away
-      const screenYPercent = 44 + proximity * 14;
+      const screenYPercent = 58 + proximity * 8;
 
       // Scale from 0.72x at 45m+ up to 1.28x at <= 3m
       const scale = Number((0.72 + proximity * 0.56).toFixed(3));

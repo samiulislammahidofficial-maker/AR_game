@@ -236,6 +236,44 @@ class TacticalAudioEngine {
     osc.start(now);
     osc.stop(now + 0.22);
   }
+
+  public playCoverHit(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Crisp concrete/metal impact spark noise burst
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = this.createNoiseBuffer(ctx, 0.08);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2800, now);
+    bp.Q.value = 2.2;
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.18, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+
+    noiseSrc.connect(bp);
+    bp.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+    noiseSrc.start(now);
+    noiseSrc.stop(now + 0.08);
+
+    // Subtle descending ricochet ping
+    const ping = ctx.createOscillator();
+    const pingGain = ctx.createGain();
+    ping.type = 'sine';
+    ping.frequency.setValueAtTime(2200 + Math.random() * 450, now);
+    ping.frequency.exponentialRampToValueAtTime(780, now + 0.11);
+    pingGain.gain.setValueAtTime(0.1, now);
+    pingGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    ping.connect(pingGain);
+    pingGain.connect(ctx.destination);
+    ping.start(now);
+    ping.stop(now + 0.13);
+  }
 }
 
 export const tacticalAudio = new TacticalAudioEngine();
