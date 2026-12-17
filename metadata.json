@@ -1,0 +1,11 @@
+{
+  "name": "DROPZONE AR",
+  "description": "Mobile-first real-life AR Battle Royale web game with TensorFlow.js human hit detection, GPS shrinking Blue Zone mini-map, compass-projected AR loot, and indoor Simulator Mode.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
