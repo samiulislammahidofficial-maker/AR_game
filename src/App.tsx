@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { Eye, Settings, Volume2, VolumeX } from 'lucide-react';
 import { auth, googleProvider } from './firebase';
 import { tacticalAudio } from './game/audio';
 import {
   advanceBlueZone,
+  applyArmorPlate,
   applyLootPickup,
   applyMedkitHeal,
   applyReload,
+  applySmokeGrenade,
   applyWeaponShot,
   calculateArmorAbsorbedDamage,
   createInitialBlueZone,
@@ -16,6 +17,7 @@ import {
   evaluateBlueZoneHazard,
   findMultiplayerHitTarget,
   generateLootDrops,
+  generateRoomCode,
   sanitizePlayerName,
   WEAPON_SPECS,
 } from './game/combat';
@@ -34,22 +36,49 @@ import {
   declareRoomWinner,
   joinMultiplayerRoom,
   registerMultiplayerHit,
+  returnRoomToLobby,
+  reviveTeammateInRoom,
+  setRoomFillWithBots,
   startMultiplayerMatch,
   subscribeToRoom,
+  switchPlayerTeam,
+  sync2v2BotsForStart,
   syncHostZoneState,
   syncSelfPlayerState,
+  togglePlayerReady,
+  updateBotPlayerState,
 } from './game/multiplayer';
+import {
+  canJoinTeamSlot,
+  canReviveTeammate,
+  check2v2WinningTeam,
+  findTeammate,
+  generateMissing2v2Bots,
+  getTeamCounts,
+  getValidEnemyTargets,
+  isAimingAtTeammate,
+  KNOCKDOWN_BLEEDOUT_MS,
+  resolve2v2Damage,
+  REVIVE_CHANNEL_MS,
+  REVIVED_HP,
+} from './game/teamBattle';
 import { useCameraAndAI } from './hooks/useCameraAndAI';
+import { useMotionPhysics } from './hooks/useMotionPhysics';
 import { ArLootOverlay } from './components/ArLootOverlay';
+import { BottomLeftUtilityHud } from './components/BottomLeftUtilityHud';
 import { CompassBar } from './components/CompassBar';
+import { FirstPersonWeaponCanvas } from './components/FirstPersonWeaponCanvas';
 import { GameOverModal } from './components/GameOverModal';
+import { KnockdownReviveHud } from './components/KnockdownReviveHud';
 import { LobbyModal } from './components/LobbyModal';
 import { PauseModal } from './components/PauseModal';
 import { SimulatorBackdrop } from './components/SimulatorBackdrop';
 import { SimulatorControls } from './components/SimulatorControls';
+import { SmokeOverlay } from './components/SmokeOverlay';
 import { TacticalCrosshair } from './components/TacticalCrosshair';
 import { TacticalMap } from './components/TacticalMap';
 import { TitleScreen } from './components/TitleScreen';
+import { TopLeftHud, type TeammateHudStatus } from './components/TopLeftHud';
 import { WeaponHud } from './components/WeaponHud';
 import type {
   BlueZoneState,
@@ -63,9 +92,11 @@ import type {
   PlayerState,
   RemotePlayer,
   SimulatedTarget,
+  TeamId,
 } from './types/game';
 
 const BEST_STORAGE_KEY = 'dropzone_ar_personal_best_v1';
+const LOCAL_SELF_UID = 'local-player';
 
 function loadPersonalBest(): PersonalBest {
   try {
@@ -91,37 +122,41 @@ function savePersonalBest(next: PersonalBest): void {
   }
 }
 
-function isAutostartEnabled(): boolean {
-  if (typeof window === 'undefined') return false;
-  return new URLSearchParams(window.location.search).get('autostart') === '1';
+function getAutostartMode(): 'none' | 'solo' | '2v2' {
+  if (typeof window === 'undefined') return 'none';
+  const param = new URLSearchParams(window.location.search).get('autostart');
+  if (param === '2v2') return '2v2';
+  if (param === '1') return 'solo';
+  return 'none';
 }
 
 export default function App() {
-  const autostart = useMemo(() => isAutostartEnabled(), []);
+  const autostartMode = useMemo(() => getAutostartMode(), []);
 
   // Auth & Lobby state
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [playerName, setPlayerName] = useState('Vanguard');
   const [lobbyError, setLobbyError] = useState<string | null>(null);
-  const [busyAction, setBusyAction] = useState<'create' | 'join' | null>(null);
+  const [busyAction, setBusyAction] = useState<'create-2v2' | 'create-ffa' | 'join' | null>(null);
   const [startingMatch, setStartingMatch] = useState(false);
+  const [returningToLobby, setReturningToLobby] = useState(false);
 
   // Core Game Phase & Mode
-  const [phase, setPhase] = useState<GamePhase>(autostart ? 'playing' : 'title');
-  const [simulatorMode, setSimulatorMode] = useState<boolean>(autostart);
+  const [phase, setPhase] = useState<GamePhase>(
+    autostartMode === 'solo' ? 'playing' : autostartMode === '2v2' ? 'lobby' : 'title',
+  );
+  const [simulatorMode, setSimulatorMode] = useState<boolean>(autostartMode !== 'none');
   const [showDebugBoxes, setShowDebugBoxes] = useState<boolean>(false);
   const [muted, setMuted] = useState<boolean>(false);
   const [scoped, setScoped] = useState<boolean>(false);
   const [mapExpanded, setMapExpanded] = useState<boolean>(false);
+  const [backpackOpen, setBackpackOpen] = useState<boolean>(false);
   const [reloading, setReloading] = useState<boolean>(false);
 
   // Sensors & Location
   const [coords, setCoords] = useState<Coordinates>(DEFAULT_SIM_COORDS);
-  const [headingDeg, setHeadingDeg] = useState<number>(10);
-  const [compassPermissionState, setCompassPermissionState] = useState<
-    'prompt' | 'granted' | 'denied' | 'unsupported'
-  >('prompt');
+  const [headingDeg, setHeadingDeg] = useState<number>(352);
 
   // Solo / Shared Match State
   const [player, setPlayer] = useState<PlayerState>(() => createInitialPlayerState());
@@ -134,22 +169,82 @@ export default function App() {
   const [matchStats, setMatchStats] = useState<MatchStats | null>(null);
   const [personalBest, setPersonalBest] = useState<PersonalBest>(() => loadPersonalBest());
 
-  // Multiplayer Room State
+  // Multiplayer & Local 2v2 Bot Room State
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
-  const [roomData, setRoomData] = useState<MultiplayerRoom | null>(null);
-  const [remotePlayers, setRemotePlayers] = useState<RemotePlayer[]>([]);
+  const [isLocal2v2, setIsLocal2v2] = useState<boolean>(autostartMode === '2v2');
+  const [roomData, setRoomData] = useState<MultiplayerRoom | null>(() =>
+    autostartMode === '2v2'
+      ? {
+          code: 'A4K9',
+          hostId: LOCAL_SELF_UID,
+          mode: '2v2',
+          fillWithBots: true,
+          status: 'lobby',
+          zoneCenterLat: DEFAULT_SIM_COORDS.lat,
+          zoneCenterLng: DEFAULT_SIM_COORDS.lng,
+          zoneRadius: 60,
+          zonePhase: 1,
+          secondsUntilNextShrink: 45,
+          winnerId: '',
+          winnerName: '',
+          winnerTeam: 'none',
+          playerCount: 1,
+        }
+      : null,
+  );
+  const [remotePlayers, setRemotePlayers] = useState<RemotePlayer[]>(() =>
+    autostartMode === '2v2'
+      ? [
+          {
+            uid: LOCAL_SELF_UID,
+            name: 'Vanguard',
+            isHost: true,
+            isBot: false,
+            team: 'alpha',
+            ready: true,
+            lat: DEFAULT_SIM_COORDS.lat,
+            lng: DEFAULT_SIM_COORDS.lng,
+            heading: 352,
+            hp: 100,
+            armor: 25,
+            weapon: 'm416',
+            isAlive: true,
+            knockedDown: false,
+            bleedOutEndsAt: 0,
+            lastShotAt: 0,
+            eliminations: 0,
+            damageDealt: 0,
+          },
+        ]
+      : [],
+  );
 
-  // Feedback FX counters
+  // Knockdown / Revive & Friendly-Fire UI state
+  const [selfKnockedDown, setSelfKnockedDown] = useState(false);
+  const [selfBleedOutEndsAt, setSelfBleedOutEndsAt] = useState(0);
+  const [revivingProgress, setRevivingProgress] = useState(0);
+  const [friendlyFireWarning, setFriendlyFireWarning] = useState<string | null>(null);
+  const [clockNowMs, setClockNowMs] = useState<number>(() => Date.now());
+
+  // 3D Weapon + Crosshair Feedback FX Counters
+  const [fireSeq, setFireSeq] = useState(0);
+  const [reloadSeq, setReloadSeq] = useState(0);
   const [muzzleFlashId, setMuzzleFlashId] = useState(0);
   const [hitMarkerId, setHitMarkerId] = useState(0);
   const [hitIsElimination, setHitIsElimination] = useState(false);
   const [coverHitId, setCoverHitId] = useState(0);
+  const [smokeEffectId, setSmokeEffectId] = useState(0);
   const [screenDamageFlash, setScreenDamageFlash] = useState(false);
 
-  // Refs for timers & throttled sync
+  // Refs for timers, 3D HUD parallax transform, & throttled sync
+  const hudParallaxRef = useRef<HTMLDivElement | null>(null);
   const matchStartTimeRef = useRef<number>(Date.now());
   const lastShotAtRef = useRef<number>(0);
-  const reloadTimerRef = useRef<number | null>(null);
+  const reloadFallbackTimerRef = useRef<number | null>(null);
+  const smokeTimerRef = useRef<number | null>(null);
+  const friendlyWarningTimerRef = useRef<number | null>(null);
+  const reviveIntervalRef = useRef<number | null>(null);
+  const reviveStartedAtRef = useRef<number>(0);
   const lastZoneWarningSoundRef = useRef<number>(0);
   const lastSyncedTelemetryRef = useRef<number>(0);
   const lastHostZoneSyncRef = useRef<number>(0);
@@ -158,20 +253,37 @@ export default function App() {
   const latestHeadingRef = useRef(headingDeg);
   const latestPlayerRef = useRef(player);
   const latestZoneRef = useRef(zone);
+  const latestRemotePlayersRef = useRef(remotePlayers);
 
   latestCoordsRef.current = coords;
   latestHeadingRef.current = headingDeg;
   latestPlayerRef.current = player;
   latestZoneRef.current = zone;
+  latestRemotePlayersRef.current = remotePlayers;
 
-  const isMultiplayer = Boolean(activeRoomCode);
-  const isRoomHost = Boolean(roomData && user && roomData.hostId === user.uid);
+  const isFirebaseRoom = Boolean(activeRoomCode);
+  const isTeamMatch2v2 = roomData?.mode === '2v2';
+  const effectiveSelfUid = isFirebaseRoom ? (user?.uid ?? null) : isLocal2v2 ? LOCAL_SELF_UID : null;
+  const isRoomHost = Boolean(roomData && effectiveSelfUid && roomData.hostId === effectiveSelfUid);
+
+  const selfRosterEntry = useMemo(
+    () => remotePlayers.find((p) => p.uid === effectiveSelfUid) ?? null,
+    [remotePlayers, effectiveSelfUid],
+  );
+  const selfTeam: TeamId = selfRosterEntry?.team ?? 'none';
 
   // Mirror phase to document.body.dataset.state per game shell contract
   useEffect(() => {
     const mapped = phase === 'lobby' ? 'title' : phase;
     document.body.dataset.state = mapped;
   }, [phase]);
+
+  // 250ms clock tick while playing 2v2 for crisp bleed-out countdown displays
+  useEffect(() => {
+    if (phase !== 'playing' || !isTeamMatch2v2) return;
+    const id = window.setInterval(() => setClockNowMs(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [phase, isTeamMatch2v2]);
 
   // Firebase Auth listener
   useEffect(() => {
@@ -203,6 +315,24 @@ export default function App() {
     captureDebugMask: showDebugBoxes,
   });
 
+  // Phone Gyroscope Tilt, Accelerometer Walk Bob & Desktop Mouse Sway Hook
+  const {
+    motionRef,
+    sensorPermissionState,
+    requestSensorPermissions,
+    triggerWalkPulse,
+  } = useMotionPhysics({
+    enabled: phase === 'playing' && !mapExpanded,
+    simulatorMode,
+  });
+
+  // Direct GPU-composited HUD 3D parallax + 50ms micro-shake callback (zero React re-renders!)
+  const handleHudMotionTransform = useCallback((xPx: number, yPx: number) => {
+    const el = hudParallaxRef.current;
+    if (!el) return;
+    el.style.transform = `translate3d(${xPx.toFixed(2)}px, ${yPx.toFixed(2)}px, 0)`;
+  }, []);
+
   const pushLocalFeed = useCallback((text: string, kind: KillFeedEntry['kind']) => {
     const entry: KillFeedEntry = {
       id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -213,8 +343,21 @@ export default function App() {
     setKillFeed((prev) => [entry, ...prev].slice(0, 6));
   }, []);
 
+  const showFriendlyWarning = useCallback((text: string) => {
+    setFriendlyFireWarning(text);
+    if (friendlyWarningTimerRef.current) window.clearTimeout(friendlyWarningTimerRef.current);
+    friendlyWarningTimerRef.current = window.setTimeout(() => {
+      setFriendlyFireWarning(null);
+    }, 1100);
+  }, []);
+
   const recordMatchOutcome = useCallback(
-    (outcome: 'victory' | 'defeat', causeOfEnd: string, snapshotPlayer?: PlayerState) => {
+    (
+      outcome: 'victory' | 'defeat',
+      causeOfEnd: string,
+      snapshotPlayer?: PlayerState,
+      winnerTeam: TeamId = 'none',
+    ) => {
       const p = snapshotPlayer ?? latestPlayerRef.current;
       const survivalSeconds = Math.max(1, (Date.now() - matchStartTimeRef.current) / 1000);
       const stats: MatchStats = {
@@ -226,10 +369,17 @@ export default function App() {
         lootCollected: p.lootCollected,
         survivalSeconds,
         causeOfEnd,
+        winnerTeam,
       };
       setMatchStats(stats);
       setPhase('gameover');
       setMapExpanded(false);
+      setScoped(false);
+      setRevivingProgress(0);
+      if (reviveIntervalRef.current) {
+        window.clearInterval(reviveIntervalRef.current);
+        reviveIntervalRef.current = null;
+      }
 
       setPersonalBest((prev) => {
         const next: PersonalBest = {
@@ -256,14 +406,8 @@ export default function App() {
           lng: pos.coords.longitude,
         });
       },
-      () => {
-        // Keep current coordinates if GPS permission is denied or unavailable
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 1500,
-        timeout: 10000,
-      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 1500, timeout: 10000 },
     );
 
     return () => {
@@ -291,26 +435,6 @@ export default function App() {
     };
   }, [simulatorMode]);
 
-  const handleRequestCompassPermission = useCallback(async () => {
-    const DeviceOrientation = window.DeviceOrientationEvent as unknown as {
-      requestPermission?: () => Promise<'granted' | 'denied'>;
-    };
-    if (!DeviceOrientation) {
-      setCompassPermissionState('unsupported');
-      return;
-    }
-    if (typeof DeviceOrientation.requestPermission === 'function') {
-      try {
-        const res = await DeviceOrientation.requestPermission();
-        setCompassPermissionState(res === 'granted' ? 'granted' : 'denied');
-      } catch {
-        setCompassPermissionState('denied');
-      }
-    } else {
-      setCompassPermissionState('granted');
-    }
-  }, []);
-
   // Auth helpers
   const ensureSignedIn = useCallback(async (): Promise<User | null> => {
     if (auth.currentUser) return auth.currentUser;
@@ -332,12 +456,13 @@ export default function App() {
 
   const handleSignOut = useCallback(() => {
     setActiveRoomCode(null);
+    setIsLocal2v2(false);
     setRoomData(null);
     setRemotePlayers([]);
     void signOut(auth);
   }, []);
 
-  // Multiplayer Room Subscription
+  // Firebase Multiplayer Room Subscription
   useEffect(() => {
     if (!activeRoomCode || !user) return;
 
@@ -345,7 +470,6 @@ export default function App() {
       activeRoomCode,
       (room) => {
         setRoomData(room);
-        // Sync Blue Zone from Firestore room (non-host follows room; host initializes from it)
         setZone((prev) => ({
           ...prev,
           center: { lat: room.zoneCenterLat, lng: room.zoneCenterLng },
@@ -354,9 +478,26 @@ export default function App() {
           secondsUntilNextShrink: room.secondsUntilNextShrink,
         }));
 
-        if (room.status === 'playing') {
+        if (room.status === 'lobby') {
+          // Host clicked "Return to Lobby" for rematch!
+          setPhase((curr) => {
+            if (curr === 'gameover') {
+              setPlayer(createInitialPlayerState());
+              setSelfKnockedDown(false);
+              setSelfBleedOutEndsAt(0);
+              setMatchStats(null);
+              prevRemoteHpRef.current = 100;
+              return 'lobby';
+            }
+            return curr;
+          });
+        } else if (room.status === 'playing') {
           setPhase((curr) => {
             if (curr === 'lobby') {
+              setPlayer(createInitialPlayerState());
+              setSelfKnockedDown(false);
+              setSelfBleedOutEndsAt(0);
+              prevRemoteHpRef.current = 100;
               matchStartTimeRef.current = Date.now();
               return 'playing';
             }
@@ -365,13 +506,20 @@ export default function App() {
         } else if (room.status === 'finished') {
           setPhase((curr) => {
             if (curr === 'playing' || curr === 'paused') {
-              const weWon = room.winnerId === user.uid;
-              recordMatchOutcome(
-                weWon ? 'victory' : 'defeat',
-                weWon
-                  ? 'You are the last survivor standing!'
-                  : `${room.winnerName || 'Another player'} won the match.`,
-              );
+              const myEntry = latestRemotePlayersRef.current.find((p) => p.uid === user.uid);
+              const weWon =
+                room.mode === '2v2'
+                  ? Boolean(myEntry && room.winnerTeam !== 'none' && myEntry.team === room.winnerTeam)
+                  : room.winnerId === user.uid;
+              const cause =
+                room.mode === '2v2'
+                  ? room.winnerTeam === 'alpha'
+                    ? 'Team Bravo eliminated — Team Alpha dominates the dropzone!'
+                    : 'Team Alpha eliminated — Team Bravo dominates the dropzone!'
+                  : weWon
+                    ? 'You are the last survivor standing!'
+                    : `${room.winnerName || 'Another player'} won the match.`;
+              recordMatchOutcome(weWon ? 'victory' : 'defeat', cause, undefined, room.winnerTeam);
             }
             return curr;
           });
@@ -382,26 +530,36 @@ export default function App() {
         const aliveCount = players.filter((p) => p.isAlive).length;
         setPlayer((prev) => ({ ...prev, aliveCount: Math.max(1, aliveCount) }));
 
-        // Reconcile damage dealt to US by opponents in Firestore
+        // Reconcile damage, knockdown, or teammate revive from Firestore
         const selfDoc = players.find((p) => p.uid === user.uid);
         if (selfDoc) {
           if (selfDoc.hp < prevRemoteHpRef.current) {
             setScreenDamageFlash(true);
             window.setTimeout(() => setScreenDamageFlash(false), 260);
           }
+
+          // Revived by teammate! (went from knockedDown -> !knockedDown with 50 HP)
+          if (selfKnockedDown && !selfDoc.knockedDown && selfDoc.isAlive && selfDoc.hp > 0) {
+            tacticalAudio.playHeal();
+            setSelfKnockedDown(false);
+            setSelfBleedOutEndsAt(0);
+            setPlayer((prev) => ({ ...prev, hp: selfDoc.hp }));
+          } else {
+            setSelfKnockedDown(selfDoc.knockedDown);
+            setSelfBleedOutEndsAt(selfDoc.bleedOutEndsAt);
+            setPlayer((prev) => {
+              const nextHp = Math.min(prev.hp, selfDoc.hp);
+              const nextArmor = Math.min(prev.armor, selfDoc.armor);
+              if (nextHp === prev.hp && nextArmor === prev.armor) return prev;
+              return { ...prev, hp: nextHp, armor: nextArmor };
+            });
+          }
+
           prevRemoteHpRef.current = selfDoc.hp;
 
-          setPlayer((prev) => {
-            // Only apply lower HP/armor from remote hit registration so local heals aren't clobbered before sync
-            const nextHp = Math.min(prev.hp, selfDoc.hp);
-            const nextArmor = Math.min(prev.armor, selfDoc.armor);
-            if (nextHp === prev.hp && nextArmor === prev.armor) return prev;
-            return { ...prev, hp: nextHp, armor: nextArmor };
-          });
-
-          if (!selfDoc.isAlive || selfDoc.hp <= 0) {
+          if (!selfDoc.isAlive && !selfDoc.knockedDown) {
             setPhase((curr) => {
-              if (curr === 'playing') {
+              if (curr === 'playing' && roomData?.mode !== '2v2') {
                 recordMatchOutcome('defeat', 'You were eliminated by an opponent.');
               }
               return curr;
@@ -421,36 +579,118 @@ export default function App() {
     );
 
     return unsub;
-  }, [activeRoomCode, user, recordMatchOutcome]);
+  }, [activeRoomCode, user, recordMatchOutcome, roomData?.mode, selfKnockedDown]);
 
-  // Multiplayer Winner Check (last survivor when >= 2 players joined)
+  // Multiplayer & 2v2 Winner Detection
   useEffect(() => {
-    if (!isMultiplayer || !activeRoomCode || !roomData || roomData.status !== 'playing' || !user) {
+    if (phase !== 'playing' || !roomData || roomData.status !== 'playing') return;
+
+    if (roomData.mode === '2v2') {
+      const winningTeam = check2v2WinningTeam(remotePlayers);
+      if (!winningTeam) return;
+
+      const label = winningTeam === 'alpha' ? 'Team Alpha' : 'Team Bravo';
+      if (isFirebaseRoom && activeRoomCode && user) {
+        if (isRoomHost || selfTeam === winningTeam) {
+          void declareRoomWinner(activeRoomCode, `team-${winningTeam}`, label, winningTeam).catch(
+            () => {},
+          );
+        }
+      } else if (isLocal2v2) {
+        setRoomData((prev) =>
+          prev
+            ? { ...prev, status: 'finished', winnerId: `team-${winningTeam}`, winnerName: label, winnerTeam: winningTeam }
+            : prev,
+        );
+        const weWon = selfTeam === winningTeam;
+        recordMatchOutcome(
+          weWon ? 'victory' : 'defeat',
+          winningTeam === 'alpha'
+            ? 'Team Bravo wiped out — Team Alpha wins!'
+            : 'Team Alpha wiped out — Team Bravo wins!',
+          latestPlayerRef.current,
+          winningTeam,
+        );
+      }
       return;
     }
-    if (remotePlayers.length < 2) return;
 
-    const survivors = remotePlayers.filter((p) => p.isAlive && p.hp > 0);
-    if (survivors.length === 1) {
-      const winner = survivors[0];
-      if (winner.uid === user.uid || isRoomHost) {
-        void declareRoomWinner(activeRoomCode, winner.uid, winner.name).catch(() => {});
+    // Classic FFA Winner Check
+    if (isFirebaseRoom && activeRoomCode && user && remotePlayers.length >= 2) {
+      const survivors = remotePlayers.filter((p) => p.isAlive && p.hp > 0);
+      if (survivors.length === 1) {
+        const winner = survivors[0];
+        if (winner.uid === user.uid || isRoomHost) {
+          void declareRoomWinner(activeRoomCode, winner.uid, winner.name, 'none').catch(() => {});
+        }
       }
     }
-  }, [isMultiplayer, activeRoomCode, roomData, remotePlayers, user, isRoomHost]);
+  }, [
+    phase,
+    roomData,
+    remotePlayers,
+    isFirebaseRoom,
+    isLocal2v2,
+    activeRoomCode,
+    user,
+    isRoomHost,
+    selfTeam,
+    recordMatchOutcome,
+  ]);
 
-  // Throttled self telemetry sync to Firestore (>= 1s cadence)
+  // Throttled self telemetry sync to Firestore OR local 2v2 roster
   const syncMyTelemetryNow = useCallback(
-    (override?: Partial<{ hp: number; armor: number; weapon: PlayerState['weapons'][number]['id']; isAlive: boolean; eliminations: number }>) => {
-      if (!activeRoomCode || !user) return;
+    (
+      override?: Partial<{
+        hp: number;
+        armor: number;
+        weapon: PlayerState['weapons'][number]['id'];
+        isAlive: boolean;
+        knockedDown: boolean;
+        bleedOutEndsAt: number;
+        lastShotAt: number;
+        eliminations: number;
+        damageDealt: number;
+      }>,
+    ) => {
       const p = latestPlayerRef.current;
-      const activeWeapon = p.weapons[p.activeWeaponIndex]?.id ?? 'pistol';
+      const activeWeapon = p.weapons[p.activeWeaponIndex]?.id ?? 'm416';
       const hp = override?.hp ?? p.hp;
       const armor = override?.armor ?? p.armor;
       const weapon = override?.weapon ?? activeWeapon;
-      const isAlive = override?.isAlive ?? hp > 0;
+      const knockedDown = override?.knockedDown ?? selfKnockedDown;
+      const bleedOutEndsAt = override?.bleedOutEndsAt ?? selfBleedOutEndsAt;
+      const isAlive = override?.isAlive ?? (hp > 0 || knockedDown);
       const eliminations = override?.eliminations ?? p.eliminations;
+      const damageDealt = override?.damageDealt ?? p.damageDealt;
+      const lastShotAt = override?.lastShotAt;
 
+      if (isLocal2v2) {
+        setRemotePlayers((prev) =>
+          prev.map((entry) =>
+            entry.uid === LOCAL_SELF_UID
+              ? {
+                  ...entry,
+                  lat: latestCoordsRef.current.lat,
+                  lng: latestCoordsRef.current.lng,
+                  heading: latestHeadingRef.current,
+                  hp,
+                  armor,
+                  weapon,
+                  isAlive,
+                  knockedDown,
+                  bleedOutEndsAt,
+                  lastShotAt: lastShotAt ?? entry.lastShotAt,
+                  eliminations,
+                  damageDealt,
+                }
+              : entry,
+          ),
+        );
+        return;
+      }
+
+      if (!activeRoomCode || !user) return;
       lastSyncedTelemetryRef.current = Date.now();
       void syncSelfPlayerState(activeRoomCode, {
         lat: latestCoordsRef.current.lat,
@@ -460,48 +700,253 @@ export default function App() {
         armor,
         weapon,
         isAlive,
+        knockedDown,
+        bleedOutEndsAt,
+        lastShotAt,
         eliminations,
+        damageDealt,
       }).catch(() => {});
     },
-    [activeRoomCode, user],
+    [activeRoomCode, user, isLocal2v2, selfKnockedDown, selfBleedOutEndsAt],
   );
 
   useEffect(() => {
-    if (!activeRoomCode || !user || phase !== 'playing') return;
+    if ((!activeRoomCode && !isLocal2v2) || phase !== 'playing') return;
     const id = window.setInterval(() => {
-      if (Date.now() - lastSyncedTelemetryRef.current >= 1200) {
+      if (isLocal2v2 || Date.now() - lastSyncedTelemetryRef.current >= 1200) {
         syncMyTelemetryNow();
       }
     }, 1300);
     return () => window.clearInterval(id);
-  }, [activeRoomCode, user, phase, syncMyTelemetryNow]);
+  }, [activeRoomCode, isLocal2v2, phase, syncMyTelemetryNow]);
 
-  // Lobby Actions
-  const handleCreateMatch = useCallback(async () => {
+  // 2v2 Bot AI Simulation & Knockdown Bleed-out Timer (runs on Host / Local 2v2)
+  useEffect(() => {
+    if (phase !== 'playing' || !isTeamMatch2v2 || !isRoomHost) return;
+
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      const roster = latestRemotePlayersRef.current;
+
+      // 1. Check 30-second bleed-out expiration for any knocked-down players
+      for (const p of roster) {
+        if (p.isAlive && p.knockedDown && p.bleedOutEndsAt > 0 && now >= p.bleedOutEndsAt) {
+          if (p.uid === effectiveSelfUid) {
+            setSelfKnockedDown(false);
+            setSelfBleedOutEndsAt(0);
+            syncMyTelemetryNow({ hp: 0, isAlive: false, knockedDown: false, bleedOutEndsAt: 0 });
+            pushLocalFeed(`${p.name} bled out!`, 'elimination');
+          } else if (p.isBot) {
+            if (isFirebaseRoom && activeRoomCode) {
+              void updateBotPlayerState(activeRoomCode, p.uid, {
+                hp: 0,
+                isAlive: false,
+                knockedDown: false,
+                bleedOutEndsAt: 0,
+              }).catch(() => {});
+              void broadcastKillFeedEvent(activeRoomCode, {
+                text: `${p.name} bled out!`,
+                kind: 'elimination',
+              }).catch(() => {});
+            } else {
+              setRemotePlayers((prev) =>
+                prev.map((x) =>
+                  x.uid === p.uid
+                    ? { ...x, hp: 0, isAlive: false, knockedDown: false, bleedOutEndsAt: 0 }
+                    : x,
+                ),
+              );
+              pushLocalFeed(`${p.name} bled out!`, 'elimination');
+            }
+          }
+        }
+      }
+
+      // 2. Drive lively bot patrolling & occasional gunshots (triggers 3-second enemy red pings on map!)
+      const bots = roster.filter((p) => p.isBot && p.isAlive && !p.knockedDown);
+      if (bots.length === 0) return;
+
+      let allyDamagedThisTick = false;
+
+      for (const bot of bots) {
+        const nextHeading = normalizeAngleDegrees(bot.heading + (Math.random() - 0.5) * 40);
+        const stepPos = offsetCoordinates({ lat: bot.lat, lng: bot.lng }, 1.6, nextHeading);
+        const distFromZone = haversineDistanceMeters(stepPos, latestZoneRef.current.center);
+        const safePos =
+          distFromZone > Math.max(12, latestZoneRef.current.radiusMeters - 6)
+            ? latestZoneRef.current.center
+            : stepPos;
+
+        // ~35% chance per tick that a bot fires a burst -> lights up brief 3s red enemy ping on mini-map!
+        const firesShot = Math.random() < 0.35;
+        const nextShotAt = firesShot ? now : bot.lastShotAt;
+
+        if (isFirebaseRoom && activeRoomCode) {
+          void updateBotPlayerState(activeRoomCode, bot.uid, {
+            lat: safePos.lat,
+            lng: safePos.lng,
+            heading: nextHeading,
+            lastShotAt: nextShotAt,
+          }).catch(() => {});
+        } else {
+          setRemotePlayers((prev) =>
+            prev.map((x) =>
+              x.uid === bot.uid
+                ? { ...x, lat: safePos.lat, lng: safePos.lng, heading: nextHeading, lastShotAt: nextShotAt }
+                : x,
+            ),
+          );
+        }
+
+        // If an enemy bot fires in local 2v2, occasionally chip ally bot HP (at most once per tick)
+        if (
+          isLocal2v2 &&
+          !allyDamagedThisTick &&
+          firesShot &&
+          bot.team !== selfTeam &&
+          Math.random() < 0.32
+        ) {
+          const allyBot = roster.find(
+            (x) => x.isBot && x.team === selfTeam && x.isAlive && !x.knockedDown,
+          );
+          if (allyBot) {
+            allyDamagedThisTick = true;
+            const outcome = resolve2v2Damage(allyBot, roster, 24, now);
+            setRemotePlayers((prev) =>
+              prev.map((x) => {
+                if (x.uid === allyBot.uid) {
+                  return {
+                    ...x,
+                    hp: outcome.nextHp,
+                    armor: outcome.nextArmor,
+                    isAlive: outcome.nextIsAlive,
+                    knockedDown: outcome.nextKnockedDown,
+                    bleedOutEndsAt: outcome.nextBleedOutEndsAt,
+                  };
+                }
+                if (x.uid === bot.uid) {
+                  return { ...x, damageDealt: x.damageDealt + outcome.hpDamage };
+                }
+                return x;
+              }),
+            );
+            if (outcome.newlyKnockedDown) {
+              pushLocalFeed(
+                `${bot.name} KNOCKED DOWN ${allyBot.name}! Move within 5m to revive!`,
+                'hit',
+              );
+            }
+          }
+        }
+      }
+    }, 2200);
+
+    return () => window.clearInterval(id);
+  }, [
+    phase,
+    isTeamMatch2v2,
+    isRoomHost,
+    isFirebaseRoom,
+    isLocal2v2,
+    activeRoomCode,
+    effectiveSelfUid,
+    selfTeam,
+    syncMyTelemetryNow,
+    pushLocalFeed,
+  ]);
+
+  // Lobby Actions (Create 2v2, Create FFA, Join, Local 2v2 Bot Test)
+  const handleCreateRoom = useCallback(
+    async (mode: '2v2' | 'ffa') => {
+      setLobbyError(null);
+      setBusyAction(mode === '2v2' ? 'create-2v2' : 'create-ffa');
+      try {
+        const signedInUser = await ensureSignedIn();
+        if (!signedInUser) return;
+        const freshPlayer = createInitialPlayerState();
+        setPlayer(freshPlayer);
+        setSelfKnockedDown(false);
+        setSelfBleedOutEndsAt(0);
+        prevRemoteHpRef.current = 100;
+        setIsLocal2v2(false);
+        const res = await createMultiplayerRoom(
+          playerName || signedInUser.displayName || 'Commander',
+          latestCoordsRef.current,
+          latestHeadingRef.current,
+          mode,
+        );
+        setActiveRoomCode(res.roomCode);
+        setZone(res.zone);
+        setLoot(res.loot);
+        setKillFeed([]);
+        setPhase('lobby');
+      } catch (err) {
+        setLobbyError(err instanceof Error ? err.message : 'Failed to create room.');
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [ensureSignedIn, playerName],
+  );
+
+  const handleStartLocal2v2Lobby = useCallback(() => {
     setLobbyError(null);
-    setBusyAction('create');
-    try {
-      const signedInUser = await ensureSignedIn();
-      if (!signedInUser) return;
-      const freshPlayer = createInitialPlayerState();
-      setPlayer(freshPlayer);
-      prevRemoteHpRef.current = 100;
-      const res = await createMultiplayerRoom(
-        playerName || signedInUser.displayName || 'Commander',
-        latestCoordsRef.current,
-        latestHeadingRef.current,
-      );
-      setActiveRoomCode(res.roomCode);
-      setZone(res.zone);
-      setLoot(res.loot);
-      setKillFeed([]);
-      setPhase('lobby');
-    } catch (err) {
-      setLobbyError(err instanceof Error ? err.message : 'Failed to create room.');
-    } finally {
-      setBusyAction(null);
-    }
-  }, [ensureSignedIn, playerName]);
+    setActiveRoomCode(null);
+    setIsLocal2v2(true);
+    setSimulatorMode(true);
+    const origin = latestCoordsRef.current;
+    const freshZone = createInitialBlueZone(origin);
+    const freshLoot = generateLootDrops(origin, 8, 45);
+    const code = generateRoomCode();
+    const cleanName = sanitizePlayerName(playerName) || 'Vanguard';
+
+    setZone(freshZone);
+    setLoot(freshLoot);
+    setPlayer(createInitialPlayerState());
+    setSelfKnockedDown(false);
+    setSelfBleedOutEndsAt(0);
+    setMatchStats(null);
+    setKillFeed([]);
+    setRoomData({
+      code,
+      hostId: LOCAL_SELF_UID,
+      mode: '2v2',
+      fillWithBots: true,
+      status: 'lobby',
+      zoneCenterLat: freshZone.center.lat,
+      zoneCenterLng: freshZone.center.lng,
+      zoneRadius: freshZone.radiusMeters,
+      zonePhase: freshZone.phase,
+      secondsUntilNextShrink: freshZone.secondsUntilNextShrink,
+      winnerId: '',
+      winnerName: '',
+      winnerTeam: 'none',
+      playerCount: 1,
+    });
+    setRemotePlayers([
+      {
+        uid: LOCAL_SELF_UID,
+        name: cleanName,
+        isHost: true,
+        isBot: false,
+        team: 'alpha',
+        ready: true,
+        lat: origin.lat,
+        lng: origin.lng,
+        heading: latestHeadingRef.current,
+        hp: 100,
+        armor: 25,
+        weapon: 'm416',
+        isAlive: true,
+        knockedDown: false,
+        bleedOutEndsAt: 0,
+        lastShotAt: 0,
+        eliminations: 0,
+        damageDealt: 0,
+      },
+    ]);
+    setPhase('lobby');
+  }, [playerName]);
 
   const handleJoinMatch = useCallback(
     async (roomCode: string) => {
@@ -512,7 +957,10 @@ export default function App() {
         if (!signedInUser) return;
         const freshPlayer = createInitialPlayerState();
         setPlayer(freshPlayer);
+        setSelfKnockedDown(false);
+        setSelfBleedOutEndsAt(0);
         prevRemoteHpRef.current = 100;
+        setIsLocal2v2(false);
         const res = await joinMultiplayerRoom(
           roomCode,
           playerName || signedInUser.displayName || 'Operator',
@@ -532,14 +980,95 @@ export default function App() {
     [ensureSignedIn, playerName],
   );
 
+  const handleSwitchTeam = useCallback(
+    (targetTeam: 'alpha' | 'bravo') => {
+      if (!effectiveSelfUid) return;
+      if (!canJoinTeamSlot(latestRemotePlayersRef.current, effectiveSelfUid, targetTeam)) return;
+
+      if (isLocal2v2) {
+        setRemotePlayers((prev) =>
+          prev.map((p) => (p.uid === LOCAL_SELF_UID ? { ...p, team: targetTeam } : p)),
+        );
+      } else if (activeRoomCode) {
+        void switchPlayerTeam(activeRoomCode, targetTeam).catch(() => {});
+      }
+    },
+    [effectiveSelfUid, isLocal2v2, activeRoomCode],
+  );
+
+  const handleToggleReady = useCallback(() => {
+    if (!effectiveSelfUid) return;
+    const current = latestRemotePlayersRef.current.find((p) => p.uid === effectiveSelfUid);
+    const nextReady = !current?.ready;
+
+    if (isLocal2v2) {
+      setRemotePlayers((prev) =>
+        prev.map((p) => (p.uid === LOCAL_SELF_UID ? { ...p, ready: nextReady } : p)),
+      );
+    } else if (activeRoomCode) {
+      void togglePlayerReady(activeRoomCode, nextReady).catch(() => {});
+    }
+  }, [effectiveSelfUid, isLocal2v2, activeRoomCode]);
+
+  const handleToggleFillWithBots = useCallback(() => {
+    if (!roomData || !isRoomHost) return;
+    const next = !roomData.fillWithBots;
+    if (isLocal2v2) {
+      setRoomData((prev) => (prev ? { ...prev, fillWithBots: next } : prev));
+    } else if (activeRoomCode) {
+      void setRoomFillWithBots(activeRoomCode, next).catch(() => {});
+    }
+  }, [roomData, isRoomHost, isLocal2v2, activeRoomCode]);
+
   const handleHostStartMatch = useCallback(async () => {
-    if (!activeRoomCode) return;
+    if (!roomData) return;
     setStartingMatch(true);
     try {
       matchStartTimeRef.current = Date.now();
+      const origin = latestCoordsRef.current;
+
+      if (isLocal2v2) {
+        const humans = latestRemotePlayersRef.current.filter((p) => !p.isBot);
+        const bots = roomData.fillWithBots ? generateMissing2v2Bots(humans, origin) : [];
+        const fullRoster = [...humans, ...bots].map((p) => ({
+          ...p,
+          hp: 100,
+          armor: 25,
+          isAlive: true,
+          knockedDown: false,
+          bleedOutEndsAt: 0,
+          lastShotAt: 0,
+          eliminations: 0,
+          damageDealt: 0,
+        }));
+        setRemotePlayers(fullRoster);
+        setRoomData((prev) => (prev ? { ...prev, status: 'playing', winnerTeam: 'none' } : prev));
+        setPlayer(createInitialPlayerState());
+        setSelfKnockedDown(false);
+        setSelfBleedOutEndsAt(0);
+        setHeadingDeg(352);
+        setKillFeed([
+          {
+            id: `start-2v2-${Date.now()}`,
+            text: `2v2 Team Battle live! Team Alpha vs Team Bravo · Friendly Fire OFF`,
+            kind: 'system',
+            timestamp: Date.now(),
+          },
+        ]);
+        setPhase('playing');
+        return;
+      }
+
+      if (!activeRoomCode) return;
+      if (roomData.mode === '2v2' && roomData.fillWithBots) {
+        await sync2v2BotsForStart(activeRoomCode, latestRemotePlayersRef.current, origin);
+      }
       await startMultiplayerMatch(activeRoomCode, latestZoneRef.current);
       await broadcastKillFeedEvent(activeRoomCode, {
-        text: `Match ${activeRoomCode} deployed · Safe Zone 60m`,
+        text:
+          roomData.mode === '2v2'
+            ? `2v2 Match ${activeRoomCode} deployed · Team Alpha vs Team Bravo`
+            : `Match ${activeRoomCode} deployed · Safe Zone 60m`,
         kind: 'system',
       });
       setPhase('playing');
@@ -548,15 +1077,77 @@ export default function App() {
     } finally {
       setStartingMatch(false);
     }
-  }, [activeRoomCode]);
+  }, [roomData, isLocal2v2, activeRoomCode]);
+
+  // Return to Lobby (Rematch for same 4 players)
+  const handleReturnToLobby = useCallback(async () => {
+    if (!roomData) return;
+    setReturningToLobby(true);
+    try {
+      const origin = latestCoordsRef.current;
+      const freshZone = createInitialBlueZone(origin);
+      setZone(freshZone);
+      setPlayer(createInitialPlayerState());
+      setSelfKnockedDown(false);
+      setSelfBleedOutEndsAt(0);
+      setMatchStats(null);
+      setScoped(false);
+      setReloading(false);
+
+      if (isLocal2v2) {
+        const humans = latestRemotePlayersRef.current
+          .filter((p) => !p.isBot)
+          .map((p) => ({
+            ...p,
+            hp: 100,
+            armor: 25,
+            isAlive: true,
+            knockedDown: false,
+            bleedOutEndsAt: 0,
+            lastShotAt: 0,
+            eliminations: 0,
+            damageDealt: 0,
+            ready: true,
+          }));
+        setRemotePlayers(humans);
+        setLoot(generateLootDrops(origin, 8, 45));
+        setRoomData((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'lobby',
+                winnerId: '',
+                winnerName: '',
+                winnerTeam: 'none',
+                zoneRadius: 60,
+                zonePhase: 1,
+                secondsUntilNextShrink: 45,
+              }
+            : prev,
+        );
+        setPhase('lobby');
+        return;
+      }
+
+      if (activeRoomCode && isRoomHost) {
+        await returnRoomToLobby(activeRoomCode, latestRemotePlayersRef.current);
+        setPhase('lobby');
+      }
+    } finally {
+      setReturningToLobby(false);
+    }
+  }, [roomData, isLocal2v2, activeRoomCode, isRoomHost]);
 
   const handleStartSoloPractice = useCallback(() => {
     setLobbyError(null);
     setActiveRoomCode(null);
+    setIsLocal2v2(false);
     setRoomData(null);
     setRemotePlayers([]);
     const startOrigin = latestCoordsRef.current;
     setPlayer(createInitialPlayerState());
+    setSelfKnockedDown(false);
+    setSelfBleedOutEndsAt(0);
     setZone(createInitialBlueZone(startOrigin));
     setLoot(generateLootDrops(startOrigin, 8, 45));
     setSimulatedTargets(createSimulatedTargets());
@@ -571,17 +1162,26 @@ export default function App() {
     setMatchStats(null);
     setScoped(false);
     setMapExpanded(false);
+    setBackpackOpen(false);
+    setSmokeEffectId(0);
+    setReloading(false);
     matchStartTimeRef.current = Date.now();
     setPhase('playing');
   }, []);
 
   const handleExitToTitle = useCallback(() => {
     setActiveRoomCode(null);
+    setIsLocal2v2(false);
     setRoomData(null);
     setRemotePlayers([]);
     setMapExpanded(false);
+    setBackpackOpen(false);
+    setSmokeEffectId(0);
     setScoped(false);
     setReloading(false);
+    setSelfKnockedDown(false);
+    setSelfBleedOutEndsAt(0);
+    setRevivingProgress(0);
     setPhase('title');
   }, []);
 
@@ -593,7 +1193,6 @@ export default function App() {
     const dtSec = tickMs / 1000;
 
     const id = window.setInterval(() => {
-      // Advance zone timer locally; in multiplayer only Host writes shrunk state to Firestore
       setZone((prev) => {
         const { nextZone, shrunk } = advanceBlueZone(prev, dtSec);
         if (shrunk) {
@@ -605,7 +1204,7 @@ export default function App() {
           if (activeRoomCode && isRoomHost) {
             void syncHostZoneState(activeRoomCode, nextZone).catch(() => {});
             void broadcastKillFeedEvent(activeRoomCode, { text: msg, kind: 'zone' }).catch(() => {});
-          } else if (!activeRoomCode) {
+          } else {
             pushLocalFeed(msg, 'zone');
           }
         } else if (
@@ -619,8 +1218,7 @@ export default function App() {
         return nextZone;
       });
 
-      // Gently drift simulated targets in Solo mode so practice feels alive
-      if (!activeRoomCode) {
+      if (!activeRoomCode && !isLocal2v2) {
         setSimulatedTargets((prev) =>
           prev.map((t) =>
             t.eliminated
@@ -633,13 +1231,12 @@ export default function App() {
         );
       }
 
-      // Check Blue Zone HP drain (3 HP/sec outside safe radius)
       const currentZone = latestZoneRef.current;
       const currentCoords = latestCoordsRef.current;
       const currentPlayer = latestPlayerRef.current;
       const hazard = evaluateBlueZoneHazard(currentCoords, currentZone, currentPlayer.hp, dtSec);
 
-      if (hazard.isOutsideZone) {
+      if (hazard.isOutsideZone && !selfKnockedDown) {
         if (Date.now() - lastZoneWarningSoundRef.current >= 2400) {
           lastZoneWarningSoundRef.current = Date.now();
           tacticalAudio.playZoneWarning();
@@ -648,14 +1245,37 @@ export default function App() {
         setPlayer(nextPlayer);
 
         if (hazard.nextHp <= 0) {
-          if (activeRoomCode) {
-            syncMyTelemetryNow({ hp: 0, isAlive: false });
-            void broadcastKillFeedEvent(activeRoomCode, {
-              text: `${playerName} was eliminated by the Blue Zone`,
-              kind: 'zone',
-            }).catch(() => {});
+          if (isTeamMatch2v2 && effectiveSelfUid) {
+            const selfEntry = latestRemotePlayersRef.current.find((x) => x.uid === effectiveSelfUid);
+            if (selfEntry) {
+              const outcome = resolve2v2Damage(
+                { ...selfEntry, hp: 1, armor: 0 },
+                latestRemotePlayersRef.current,
+                10,
+                Date.now(),
+              );
+              setSelfKnockedDown(outcome.nextKnockedDown);
+              setSelfBleedOutEndsAt(outcome.nextBleedOutEndsAt);
+              syncMyTelemetryNow({
+                hp: 0,
+                isAlive: outcome.nextIsAlive,
+                knockedDown: outcome.nextKnockedDown,
+                bleedOutEndsAt: outcome.nextBleedOutEndsAt,
+              });
+              if (outcome.newlyKnockedDown) {
+                pushLocalFeed(`${playerName} was KNOCKED DOWN by the Blue Zone!`, 'zone');
+              }
+            }
+          } else {
+            if (activeRoomCode) {
+              syncMyTelemetryNow({ hp: 0, isAlive: false });
+              void broadcastKillFeedEvent(activeRoomCode, {
+                text: `${playerName} was eliminated by the Blue Zone`,
+                kind: 'zone',
+              }).catch(() => {});
+            }
+            recordMatchOutcome('defeat', 'Eliminated by the shrinking Blue Zone.', nextPlayer);
           }
-          recordMatchOutcome('defeat', 'Eliminated by the shrinking Blue Zone.', nextPlayer);
         }
       }
     }, tickMs);
@@ -664,14 +1284,18 @@ export default function App() {
   }, [
     phase,
     activeRoomCode,
+    isLocal2v2,
     isRoomHost,
+    isTeamMatch2v2,
+    effectiveSelfUid,
+    selfKnockedDown,
     playerName,
     pushLocalFeed,
     recordMatchOutcome,
     syncMyTelemetryNow,
   ]);
 
-  // Derived AR loot projection & zone status
+  // Derived AR loot projection, 2v2 team scoreboard, teammate status, & revive eligibility
   const projectedLoot = useMemo(
     () => projectLootItems(coords, headingDeg, loot, 30),
     [coords, headingDeg, loot],
@@ -684,16 +1308,113 @@ export default function App() {
   const isOutsideZone = distanceFromZoneCenter > zone.radiusMeters;
   const distanceFromZoneEdge = Math.max(0, distanceFromZoneCenter - zone.radiusMeters);
 
-  // Check if a simulated target (or multiplayer opponent in simulator fallback) is aligned in crosshair
-  const alignedSimulatedTarget = useMemo(() => {
+  const teamCounts = useMemo(
+    () => (isTeamMatch2v2 ? getTeamCounts(remotePlayers) : null),
+    [isTeamMatch2v2, remotePlayers],
+  );
+
+  const teammate = useMemo(
+    () => (isTeamMatch2v2 ? findTeammate(remotePlayers, effectiveSelfUid) : null),
+    [isTeamMatch2v2, remotePlayers, effectiveSelfUid],
+  );
+
+  const teammateDistance = useMemo(() => {
+    if (!teammate) return Infinity;
+    return haversineDistanceMeters(coords, { lat: teammate.lat, lng: teammate.lng });
+  }, [coords, teammate]);
+
+  const teammateStatus: TeammateHudStatus | null = useMemo(() => {
+    if (!teammate) return null;
+    const bleedSec = teammate.knockedDown
+      ? Math.max(0, Math.ceil((teammate.bleedOutEndsAt - clockNowMs) / 1000))
+      : 0;
+    return {
+      name: teammate.name,
+      hp: teammate.hp,
+      distanceMeters: teammateDistance,
+      isAlive: teammate.isAlive,
+      knockedDown: teammate.knockedDown,
+      bleedOutSecondsLeft: bleedSec,
+    };
+  }, [teammate, teammateDistance, clockNowMs]);
+
+  const reviveCheck = useMemo(
+    () =>
+      canReviveTeammate(
+        coords,
+        player.hp > 0 || !selfKnockedDown,
+        selfKnockedDown,
+        teammate,
+        simulatorMode,
+      ),
+    [coords, player.hp, selfKnockedDown, teammate, simulatorMode],
+  );
+
+  // Revive 3-Second Channel Handlers
+  const handleCancelRevive = useCallback(() => {
+    if (reviveIntervalRef.current) {
+      window.clearInterval(reviveIntervalRef.current);
+      reviveIntervalRef.current = null;
+    }
+    setRevivingProgress(0);
+  }, []);
+
+  const handleStartRevive = useCallback(() => {
+    if (reviveIntervalRef.current || !teammate || !teammate.knockedDown || !reviveCheck.canRevive) {
+      return;
+    }
+    reviveStartedAtRef.current = Date.now();
+    setRevivingProgress(0.05);
+
+    reviveIntervalRef.current = window.setInterval(() => {
+      const elapsed = Date.now() - reviveStartedAtRef.current;
+      const p = Math.min(1, elapsed / REVIVE_CHANNEL_MS);
+      setRevivingProgress(p);
+
+      if (p >= 1) {
+        if (reviveIntervalRef.current) {
+          window.clearInterval(reviveIntervalRef.current);
+          reviveIntervalRef.current = null;
+        }
+        setRevivingProgress(0);
+        tacticalAudio.playHeal();
+
+        if (isLocal2v2) {
+          setRemotePlayers((prev) =>
+            prev.map((x) =>
+              x.uid === teammate.uid
+                ? { ...x, hp: REVIVED_HP, knockedDown: false, bleedOutEndsAt: 0 }
+                : x,
+            ),
+          );
+          pushLocalFeed(`Revived ${teammate.name} (+${REVIVED_HP} HP)!`, 'loot');
+        } else if (activeRoomCode) {
+          void reviveTeammateInRoom(activeRoomCode, teammate.uid).catch(() => {});
+          void broadcastKillFeedEvent(activeRoomCode, {
+            text: `${playerName} revived ${teammate.name} (${REVIVED_HP} HP)`,
+            kind: 'loot',
+            targetId: teammate.uid,
+          }).catch(() => {});
+        }
+      }
+    }, 60);
+  }, [teammate, reviveCheck.canRevive, isLocal2v2, activeRoomCode, playerName, pushLocalFeed]);
+
+  // Check if an ENEMY target is aligned in crosshair (excludes teammates in 2v2!)
+  const alignedEnemyTarget = useMemo(() => {
     if (cameraStatus === 'active') return null;
-    if (isMultiplayer) {
+    if (isFirebaseRoom || isLocal2v2) {
+      const validEnemies = getValidEnemyTargets(
+        effectiveSelfUid || '',
+        remotePlayers,
+        roomData?.mode || 'ffa',
+      );
       return findMultiplayerHitTarget(
-        user?.uid || '',
+        effectiveSelfUid || '',
         coords,
         headingDeg,
-        remotePlayers,
-        10,
+        validEnemies,
+        12,
         50,
       );
     }
@@ -701,13 +1422,23 @@ export default function App() {
       .filter((t) => !t.eliminated)
       .find((t) => Math.abs(shortestAngleDelta(headingDeg, t.bearingDeg)) <= 8);
     return candidate ?? null;
-  }, [cameraStatus, isMultiplayer, user?.uid, coords, headingDeg, remotePlayers, simulatedTargets]);
+  }, [
+    cameraStatus,
+    isFirebaseRoom,
+    isLocal2v2,
+    effectiveSelfUid,
+    remotePlayers,
+    roomData?.mode,
+    coords,
+    headingDeg,
+    simulatedTargets,
+  ]);
 
-  const crosshairLocked = personInCrosshair || Boolean(alignedSimulatedTarget);
+  const crosshairLocked = personInCrosshair || Boolean(alignedEnemyTarget);
 
-  // Fire Handler (AI COCO-SSD + Multiplayer ±15° / 50m Hit Registration + Solo Practice)
+  // Fire Handler (3D Recoil + Haptics + MediaPipe Selfie Segmenter + 2v2 No-Friendly-Fire & Knockdown)
   const handleFire = useCallback(async () => {
-    if (phase !== 'playing' || reloading || mapExpanded) return;
+    if (phase !== 'playing' || reloading || mapExpanded || selfKnockedDown) return;
 
     const currentPlayer = latestPlayerRef.current;
     const activeWeapon = currentPlayer.weapons[currentPlayer.activeWeaponIndex];
@@ -723,26 +1454,60 @@ export default function App() {
       return;
     }
 
+    // Trigger crisp Web Audio gunshot, 3D weapon recoil/muzzle/casing, and mobile haptic kick
     tacticalAudio.playGunshot(activeWeapon.id);
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(35);
+    }
+    setFireSeq((n) => n + 1);
     setMuzzleFlashId((n) => n + 1);
 
-    // Run MediaPipe selfie_segmenter on the live video frame and verify exact center pixel + 5x5 radius
+    // Record gunshot timestamp so enemies see our brief 3-second red ping on their mini-map
+    if (isFirebaseRoom || isLocal2v2) {
+      syncMyTelemetryNow({ lastShotAt: now });
+    }
+
+    // Run MediaPipe selfie_segmenter on the live video frame (exact center + 5x5 radius)
     let aiConfirmedPerson = false;
     if (cameraStatus === 'active') {
       const seg = segmentCurrentFrame();
       aiConfirmedPerson = seg.result.hit;
     }
 
-    // In Multiplayer: confirm person mask via MediaPipe (or simulator target lock when testing indoors without webcam)
-    if (isMultiplayer && activeRoomCode && user) {
+    // Multiplayer OR Local 2v2 Team Match Hit Registration
+    if ((isFirebaseRoom || isLocal2v2) && effectiveSelfUid && roomData) {
+      const roster = latestRemotePlayersRef.current;
+
+      // 1. Filter out teammates strictly in 2v2 mode (No Friendly Fire!)
+      const validEnemies = getValidEnemyTargets(effectiveSelfUid, roster, roomData.mode);
+
+      // Find opposing-team target within ±15° and 50m (allow hitting knocked enemies to finish them too)
       const targetMatch = findMultiplayerHitTarget(
-        user.uid,
+        effectiveSelfUid,
         latestCoordsRef.current,
         latestHeadingRef.current,
-        remotePlayers,
+        validEnemies.map((e) => ({ ...e, hp: e.knockedDown ? 1 : e.hp })),
         15,
         50,
       );
+
+      // Check if player fired directly toward their own teammate when no enemy was in line
+      if (!targetMatch && roomData.mode === '2v2') {
+        const aimedMate = isAimingAtTeammate(
+          effectiveSelfUid,
+          latestCoordsRef.current,
+          latestHeadingRef.current,
+          roster,
+          15,
+          50,
+        );
+        if (aimedMate && (aiConfirmedPerson || cameraStatus !== 'active')) {
+          const shotMiss = applyWeaponShot(currentPlayer, false);
+          setPlayer(shotMiss.nextState);
+          showFriendlyWarning(`FRIENDLY (${aimedMate.name}) — HOLD FIRE`);
+          return;
+        }
+      }
 
       const simulatorTargetConfirmed =
         cameraStatus !== 'active' && simulatorMode && Boolean(targetMatch);
@@ -752,46 +1517,149 @@ export default function App() {
       setPlayer(shot.nextState);
 
       if (hitConfirmed && targetMatch) {
-        const opponent = targetMatch.player;
-        const dmg = calculateArmorAbsorbedDamage(opponent.hp, opponent.armor, spec.damage);
+        const realOpponent = roster.find((x) => x.uid === targetMatch.player.uid);
+        if (!realOpponent) return;
 
-        setHitIsElimination(dmg.eliminated);
-        setHitMarkerId((n) => n + 1);
-        tacticalAudio.playHitMarker(dmg.eliminated);
+        if (roomData.mode === '2v2') {
+          const outcome = resolve2v2Damage(realOpponent, roster, spec.damage, now);
+          setHitIsElimination(outcome.eliminated || outcome.newlyKnockedDown);
+          setHitMarkerId((n) => n + 1);
+          tacticalAudio.playHitMarker(outcome.eliminated || outcome.newlyKnockedDown);
 
-        // Deduct armor + HP in Firestore
-        void registerMultiplayerHit(
-          activeRoomCode,
-          opponent.uid,
-          dmg.nextHp,
-          dmg.nextArmor,
-          !dmg.eliminated,
-        ).catch(() => {});
+          const nextDamageDealt = shot.nextState.damageDealt;
+          const nextElims = outcome.eliminated
+            ? currentPlayer.eliminations + 1
+            : currentPlayer.eliminations;
 
-        if (dmg.eliminated) {
-          const nextElims = shot.nextState.eliminations;
-          syncMyTelemetryNow({ eliminations: nextElims });
-          void broadcastKillFeedEvent(activeRoomCode, {
-            text: `${playerName} eliminated ${opponent.name} [${spec.name}]`,
-            kind: 'elimination',
-            targetId: opponent.uid,
-            weapon: spec.name,
-          }).catch(() => {});
+          setPlayer((prev) => ({
+            ...prev,
+            eliminations: nextElims,
+            damageDealt: nextDamageDealt,
+          }));
+
+          if (isLocal2v2) {
+            setRemotePlayers((prev) =>
+              prev.map((x) => {
+                if (x.uid === realOpponent.uid) {
+                  return {
+                    ...x,
+                    hp: outcome.nextHp,
+                    armor: outcome.nextArmor,
+                    isAlive: outcome.nextIsAlive,
+                    knockedDown: outcome.nextKnockedDown,
+                    bleedOutEndsAt: outcome.nextBleedOutEndsAt,
+                  };
+                }
+                if (outcome.wipedTeammateUid && x.uid === outcome.wipedTeammateUid) {
+                  return { ...x, hp: 0, isAlive: false, knockedDown: false, bleedOutEndsAt: 0 };
+                }
+                if (x.uid === LOCAL_SELF_UID) {
+                  return { ...x, eliminations: nextElims, damageDealt: nextDamageDealt };
+                }
+                return x;
+              }),
+            );
+          } else if (activeRoomCode) {
+            void registerMultiplayerHit(
+              activeRoomCode,
+              realOpponent.uid,
+              outcome.nextHp,
+              outcome.nextArmor,
+              outcome.nextIsAlive,
+              outcome.nextKnockedDown,
+              outcome.nextBleedOutEndsAt,
+            ).catch(() => {});
+            if (outcome.wipedTeammateUid) {
+              void registerMultiplayerHit(
+                activeRoomCode,
+                outcome.wipedTeammateUid,
+                0,
+                0,
+                false,
+                false,
+                0,
+              ).catch(() => {});
+            }
+            syncMyTelemetryNow({ eliminations: nextElims, damageDealt: nextDamageDealt });
+          }
+
+          if (outcome.newlyKnockedDown) {
+            const msg = `${playerName} KNOCKED DOWN ${realOpponent.name} [${spec.name}]`;
+            if (activeRoomCode) {
+              void broadcastKillFeedEvent(activeRoomCode, {
+                text: msg,
+                kind: 'hit',
+                targetId: realOpponent.uid,
+                weapon: spec.name,
+              }).catch(() => {});
+            } else {
+              pushLocalFeed(msg, 'hit');
+            }
+          } else if (outcome.eliminated) {
+            const msg = outcome.teamWiped
+              ? `${playerName} WIPED OUT ${realOpponent.name} [${spec.name}]`
+              : `${playerName} eliminated ${realOpponent.name} [${spec.name}]`;
+            if (activeRoomCode) {
+              void broadcastKillFeedEvent(activeRoomCode, {
+                text: msg,
+                kind: 'elimination',
+                targetId: realOpponent.uid,
+                weapon: spec.name,
+              }).catch(() => {});
+            } else {
+              pushLocalFeed(msg, 'elimination');
+            }
+          } else {
+            pushLocalFeed(
+              `Hit ${realOpponent.name} -${outcome.hpDamage} HP (${outcome.armorAbsorbed} armor) · ${Math.round(targetMatch.distanceMeters)}m`,
+              'hit',
+            );
+          }
         } else {
-          pushLocalFeed(
-            `Hit ${opponent.name} -${dmg.hpDamage} HP (${dmg.armorAbsorbed} armor) · ${Math.round(targetMatch.distanceMeters)}m`,
-            'hit',
-          );
+          // Classic FFA Multiplayer
+          const dmg = calculateArmorAbsorbedDamage(realOpponent.hp, realOpponent.armor, spec.damage);
+          setHitIsElimination(dmg.eliminated);
+          setHitMarkerId((n) => n + 1);
+          tacticalAudio.playHitMarker(dmg.eliminated);
+
+          if (activeRoomCode) {
+            void registerMultiplayerHit(
+              activeRoomCode,
+              realOpponent.uid,
+              dmg.nextHp,
+              dmg.nextArmor,
+              !dmg.eliminated,
+            ).catch(() => {});
+          }
+
+          if (dmg.eliminated) {
+            syncMyTelemetryNow({
+              eliminations: shot.nextState.eliminations,
+              damageDealt: shot.nextState.damageDealt,
+            });
+            if (activeRoomCode) {
+              void broadcastKillFeedEvent(activeRoomCode, {
+                text: `${playerName} eliminated ${realOpponent.name} [${spec.name}]`,
+                kind: 'elimination',
+                targetId: realOpponent.uid,
+                weapon: spec.name,
+              }).catch(() => {});
+            }
+          } else {
+            pushLocalFeed(
+              `Hit ${realOpponent.name} -${dmg.hpDamage} HP (${dmg.armorAbsorbed} armor) · ${Math.round(targetMatch.distanceMeters)}m`,
+              'hit',
+            );
+          }
         }
       } else {
-        // Crosshair center pixel hit wall / sofa / cover instead of a person mask -> COVER HIT spark
         setCoverHitId((n) => n + 1);
         tacticalAudio.playCoverHit();
       }
       return;
     }
 
-    // Solo / Indoor Practice mode
+    // Solo / Indoor Practice Mode
     const simTarget =
       cameraStatus !== 'active'
         ? simulatedTargets
@@ -811,9 +1679,7 @@ export default function App() {
         setSimulatedTargets((prev) =>
           prev.map((t) => {
             if (t.id !== simTarget.id) return t;
-            if (remaining <= 0) {
-              return { ...t, hp: 0, eliminated: true };
-            }
+            if (remaining <= 0) return { ...t, hp: 0, eliminated: true };
             return { ...t, hp: remaining };
           }),
         );
@@ -838,7 +1704,6 @@ export default function App() {
         pushLocalFeed(`Hit ${label} -${spec.damage} HP [${spec.name}]`, 'hit');
       }
     } else {
-      // Missed person mask (hit wall, sofa, or cover) -> brief "COVER HIT" spark on crosshair
       setCoverHitId((n) => n + 1);
       tacticalAudio.playCoverHit();
     }
@@ -846,23 +1711,35 @@ export default function App() {
     phase,
     reloading,
     mapExpanded,
+    selfKnockedDown,
     cameraStatus,
     segmentCurrentFrame,
-    isMultiplayer,
-    activeRoomCode,
-    user,
-    remotePlayers,
+    isFirebaseRoom,
+    isLocal2v2,
+    effectiveSelfUid,
+    roomData,
     simulatorMode,
     playerName,
+    activeRoomCode,
     simulatedTargets,
     pushLocalFeed,
+    showFriendlyWarning,
     syncMyTelemetryNow,
     recordMatchOutcome,
   ]);
 
-  // Reload Handler
+  // 4-Stage Visible 3D Reload Completion Callback (~2.0s synced with Stage 4 Chamber & Ready)
+  const handleReloadComplete = useCallback(() => {
+    if (reloadFallbackTimerRef.current) {
+      window.clearTimeout(reloadFallbackTimerRef.current);
+      reloadFallbackTimerRef.current = null;
+    }
+    setPlayer((prev) => applyReload(prev).nextState);
+    setReloading(false);
+  }, []);
+
   const handleReload = useCallback(() => {
-    if (phase !== 'playing' || reloading) return;
+    if (phase !== 'playing' || reloading || selfKnockedDown) return;
     const currentPlayer = latestPlayerRef.current;
     const activeWeapon = currentPlayer.weapons[currentPlayer.activeWeaponIndex];
     if (!activeWeapon) return;
@@ -870,52 +1747,92 @@ export default function App() {
     if (activeWeapon.ammoInMag >= spec.magSize || activeWeapon.reserveAmmo <= 0) return;
 
     setReloading(true);
-    tacticalAudio.playReload();
+    setScoped(false);
+    setReloadSeq((n) => n + 1);
 
-    if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
-    reloadTimerRef.current = window.setTimeout(() => {
-      setPlayer((prev) => applyReload(prev).nextState);
-      setReloading(false);
-    }, Math.min(spec.reloadMs, 950));
-  }, [phase, reloading]);
+    // Safety fallback timer in case WebGL is unavailable on a device
+    if (reloadFallbackTimerRef.current) window.clearTimeout(reloadFallbackTimerRef.current);
+    reloadFallbackTimerRef.current = window.setTimeout(() => {
+      handleReloadComplete();
+    }, 2500);
+  }, [phase, reloading, selfKnockedDown, handleReloadComplete]);
 
   useEffect(() => {
     return () => {
-      if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
+      if (reloadFallbackTimerRef.current) window.clearTimeout(reloadFallbackTimerRef.current);
+      if (smokeTimerRef.current) window.clearTimeout(smokeTimerRef.current);
+      if (friendlyWarningTimerRef.current) window.clearTimeout(friendlyWarningTimerRef.current);
+      if (reviveIntervalRef.current) window.clearInterval(reviveIntervalRef.current);
     };
   }, []);
 
   // Weapon Quick-Swap
   const handleSelectWeapon = useCallback(
     (index: number) => {
+      if (reloadFallbackTimerRef.current) {
+        window.clearTimeout(reloadFallbackTimerRef.current);
+        reloadFallbackTimerRef.current = null;
+      }
       setReloading(false);
       setPlayer((prev) => {
-        if (index < 0 || index >= prev.weapons.length) return prev;
+        if (index < 0 || index >= prev.weapons.length || index === prev.activeWeaponIndex) {
+          return prev;
+        }
         const nextWeapon = prev.weapons[index];
-        if (activeRoomCode) {
+        if (activeRoomCode || isLocal2v2) {
           syncMyTelemetryNow({ weapon: nextWeapon.id });
         }
         return { ...prev, activeWeaponIndex: index };
       });
     },
-    [activeRoomCode, syncMyTelemetryNow],
+    [activeRoomCode, isLocal2v2, syncMyTelemetryNow],
   );
 
   // Medkit Heal
   const handleUseMedkit = useCallback(() => {
+    if (selfKnockedDown) return;
     const res = applyMedkitHeal(latestPlayerRef.current);
     if (!res.healed) return;
     tacticalAudio.playHeal();
     setPlayer(res.nextState);
     pushLocalFeed(`Used Medkit (+${res.amount} HP)`, 'loot');
-    if (activeRoomCode) {
+    if (activeRoomCode || isLocal2v2) {
       syncMyTelemetryNow({ hp: res.nextState.hp });
     }
-  }, [activeRoomCode, pushLocalFeed, syncMyTelemetryNow]);
+  }, [selfKnockedDown, activeRoomCode, isLocal2v2, pushLocalFeed, syncMyTelemetryNow]);
 
-  // Loot Pickup (Marks taken: true in Firestore for multiplayer rooms)
+  // Throw Smoke Grenade
+  const handleThrowSmoke = useCallback(() => {
+    if (selfKnockedDown) return;
+    const res = applySmokeGrenade(latestPlayerRef.current);
+    if (!res.thrown) return;
+    tacticalAudio.playSmokeGrenade();
+    setPlayer(res.nextState);
+    setSmokeEffectId((n) => n + 1);
+    if (smokeTimerRef.current) window.clearTimeout(smokeTimerRef.current);
+    smokeTimerRef.current = window.setTimeout(() => {
+      setSmokeEffectId(0);
+    }, 4600);
+    pushLocalFeed(`Deployed Smoke Grenade (x${res.remaining} left)`, 'system');
+  }, [selfKnockedDown, pushLocalFeed]);
+
+  // Apply Armor Plate from Backpack
+  const handleApplyArmorPlate = useCallback(() => {
+    if (selfKnockedDown) return;
+    const res = applyArmorPlate(latestPlayerRef.current);
+    if (!res.applied) return;
+    tacticalAudio.playLootPickup('rare');
+    setPlayer(res.nextState);
+    pushLocalFeed(`Applied Armor Plate (+${res.amount} Shield)`, 'loot');
+    if (activeRoomCode || isLocal2v2) {
+      syncMyTelemetryNow({ armor: res.nextState.armor });
+    }
+  }, [selfKnockedDown, activeRoomCode, isLocal2v2, pushLocalFeed, syncMyTelemetryNow]);
+
+  // Loot Pickup
   const handlePickUpLoot = useCallback(
     async (lootId: string) => {
+      if (selfKnockedDown) return;
       const target = loot.find((item) => item.id === lootId && !item.collected);
       if (!target) return;
 
@@ -936,21 +1853,25 @@ export default function App() {
       setPlayer(nextState);
       pushLocalFeed(message, 'loot');
 
-      if (activeRoomCode) {
-        const activeWeapon = nextState.weapons[nextState.activeWeaponIndex]?.id ?? 'pistol';
+      if (activeRoomCode || isLocal2v2) {
+        const activeWeapon = nextState.weapons[nextState.activeWeaponIndex]?.id ?? 'm416';
         syncMyTelemetryNow({
           armor: nextState.armor,
           weapon: activeWeapon,
         });
       }
     },
-    [loot, activeRoomCode, pushLocalFeed, syncMyTelemetryNow],
+    [selfKnockedDown, loot, activeRoomCode, isLocal2v2, pushLocalFeed, syncMyTelemetryNow],
   );
 
-  // Simulator GPS movement (3.5m per step along bearing)
-  const handleSimulatorStep = useCallback((bearingDeg: number) => {
-    setCoords((prev) => offsetCoordinates(prev, 3.5, bearingDeg));
-  }, []);
+  // Simulator GPS movement (3.5m per step along bearing + triggers 3D figure-8 walking bob!)
+  const handleSimulatorStep = useCallback(
+    (bearingDeg: number) => {
+      triggerWalkPulse(0.9);
+      setCoords((prev) => offsetCoordinates(prev, 3.5, bearingDeg));
+    },
+    [triggerWalkPulse],
+  );
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -960,10 +1881,9 @@ export default function App() {
     });
   }, []);
 
-  // Keyboard shortcuts (WASD in Simulator Mode, Space Fire, R Reload, Z Scope, M Map, 1-4 Weapons, Esc/P Pause)
+  // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Do not hijack typing inside inputs
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
@@ -978,6 +1898,10 @@ export default function App() {
       if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
         if (mapExpanded) {
           setMapExpanded(false);
+          return;
+        }
+        if (backpackOpen) {
+          setBackpackOpen(false);
           return;
         }
         if (phase === 'playing') setPhase('paused');
@@ -997,6 +1921,10 @@ export default function App() {
         setScoped((s) => !s);
       } else if (key === 'm') {
         setMapExpanded((m) => !m);
+      } else if (key === 'b') {
+        setBackpackOpen((b) => !b);
+      } else if (key === 'g') {
+        handleThrowSmoke();
       } else if (key === 'h') {
         handleUseMedkit();
       } else if (key === '1' || key === '2' || key === '3' || key === '4') {
@@ -1027,26 +1955,33 @@ export default function App() {
   }, [
     phase,
     mapExpanded,
+    backpackOpen,
     simulatorMode,
     handleStartSoloPractice,
     handleFire,
     handleReload,
     handleUseMedkit,
+    handleThrowSmoke,
     handleSelectWeapon,
     handleSimulatorStep,
   ]);
 
+  const activeWeaponId = player.weapons[player.activeWeaponIndex]?.id ?? 'm416';
+  const selfBleedOutSeconds = selfKnockedDown
+    ? Math.max(0, (selfBleedOutEndsAt - clockNowMs) / 1000)
+    : 0;
+
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0B0D0F] text-[#F8FAFC]">
-      {/* Title / Multiplayer Room Select Screen */}
+      {/* Title / Mode Selection Screen */}
       {phase === 'title' && (
         <TitleScreen
           aiStatus={aiStatus}
           aiError={aiError}
           simulatorMode={simulatorMode}
           onToggleSimulatorMode={() => setSimulatorMode((s) => !s)}
-          compassPermissionState={compassPermissionState}
-          onRequestCompassPermission={() => void handleRequestCompassPermission()}
+          compassPermissionState={sensorPermissionState}
+          onRequestCompassPermission={() => void requestSensorPermissions()}
           userDisplayName={user?.displayName ?? null}
           userEmail={user?.email ?? null}
           authLoading={authLoading}
@@ -1054,8 +1989,10 @@ export default function App() {
           onSignOut={handleSignOut}
           playerName={playerName}
           onPlayerNameChange={setPlayerName}
-          onCreateMatch={handleCreateMatch}
+          onCreate2v2Match={() => handleCreateRoom('2v2')}
+          onCreateFfaMatch={() => handleCreateRoom('ffa')}
           onJoinMatch={handleJoinMatch}
+          onStartLocal2v2Lobby={handleStartLocal2v2Lobby}
           onStartSoloPractice={handleStartSoloPractice}
           lobbyError={lobbyError}
           busyAction={busyAction}
@@ -1063,20 +2000,24 @@ export default function App() {
         />
       )}
 
-      {/* Pre-Match Multiplayer Lobby */}
+      {/* Pre-Match 2v2 / FFA Multiplayer Lobby */}
       {phase === 'lobby' && roomData && (
         <LobbyModal
           room={roomData}
           players={remotePlayers}
-          selfUid={user?.uid ?? null}
+          selfUid={effectiveSelfUid}
           lootCount={loot.length}
           starting={startingMatch}
+          isLocalBotRoom={isLocal2v2}
+          onSwitchTeam={handleSwitchTeam}
+          onToggleReady={handleToggleReady}
+          onToggleFillWithBots={handleToggleFillWithBots}
           onStartMatch={() => void handleHostStartMatch()}
           onLeaveRoom={handleExitToTitle}
         />
       )}
 
-      {/* Active Gameplay Viewport + Tactical HUD */}
+      {/* Active Gameplay Viewport + 3D First-Person Weapon + Tactical HUD */}
       {(phase === 'playing' || phase === 'paused' || phase === 'gameover') && (
         <>
           {/* Single-Camera Full-Screen Background Rear Video Feed */}
@@ -1101,9 +2042,11 @@ export default function App() {
               scoped={scoped}
               playerCoords={coords}
               remotePlayers={remotePlayers}
-              selfUid={user?.uid ?? null}
+              selfUid={effectiveSelfUid}
               simulatedTargets={simulatedTargets}
-              isMultiplayer={isMultiplayer}
+              isMultiplayer={isFirebaseRoom}
+              matchMode={roomData?.mode || 'ffa'}
+              selfTeam={selfTeam}
               showDebugBoxes={showDebugBoxes}
             />
           )}
@@ -1131,91 +2074,66 @@ export default function App() {
             />
           )}
 
-          {/* Top Left: Compact Controls + Room Code + Live Kill Feed */}
-          <div className="pointer-events-none fixed top-[74px] sm:top-2 left-2 z-30 flex flex-col gap-1.5 max-w-[60vw] sm:max-w-[270px]">
-            <div className="pointer-events-auto flex items-center gap-1.5">
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  setPhase('paused');
-                }}
-                aria-label="Open settings and pause menu"
-                className="min-w-[40px] min-h-[40px] bg-black/70 hover:bg-black/90 text-white border border-white/25 rounded-sm flex items-center justify-center cursor-pointer"
-              >
-                <Settings className="w-4 h-4" />
-              </button>
+          {/* Transparent Three.js First-Person 3D Weapon Viewmodel (z-[12]: ABOVE video, BELOW HUD) */}
+          <FirstPersonWeaponCanvas
+            activeWeaponId={activeWeaponId}
+            scoped={scoped}
+            fireSeq={fireSeq}
+            reloadSeq={reloadSeq}
+            visible={!mapExpanded}
+            knockedDown={selfKnockedDown}
+            motionRef={motionRef}
+            onReloadComplete={handleReloadComplete}
+            onHudTransform={handleHudMotionTransform}
+          />
 
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  handleToggleMute();
-                }}
-                aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-                className="min-w-[40px] min-h-[40px] bg-black/70 hover:bg-black/90 text-white border border-white/25 rounded-sm flex items-center justify-center cursor-pointer"
-              >
-                {muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
-              </button>
+          {/* Smoke Grenade Translucent Cloud Overlay */}
+          {!mapExpanded && <SmokeOverlay smokeId={smokeEffectId} />}
 
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  setShowDebugBoxes((d) => !d);
-                }}
-                aria-label="Toggle AI Debug Boxes"
-                aria-pressed={showDebugBoxes}
-                className={`min-w-[40px] min-h-[40px] px-2 border rounded-sm flex items-center justify-center gap-1 text-[10px] font-mono-num font-bold cursor-pointer ${
-                  showDebugBoxes
-                    ? 'bg-emerald-600/85 text-white border-emerald-300'
-                    : 'bg-black/70 text-slate-300 border-white/25 hover:bg-black/90'
-                }`}
-              >
-                <Eye className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">AI</span>
-              </button>
+          {/* Subtle 3D Gyro Parallax & 50ms Fire Micro-Shake Layer for Crosshair + AR Overlay */}
+          <div
+            ref={hudParallaxRef}
+            className="pointer-events-none fixed inset-0 z-20 will-change-transform"
+          >
+            {!mapExpanded && (
+              <ArLootOverlay
+                projectedLoot={projectedLoot}
+                onPickUp={(lootId) => void handlePickUpLoot(lootId)}
+              />
+            )}
 
-              {activeRoomCode && (
-                <div className="px-2 py-1.5 bg-black/75 border border-amber-400/50 rounded-sm font-mono-num text-[11px] font-bold text-amber-300">
-                  {activeRoomCode}
-                </div>
-              )}
-            </div>
-
-            {/* Live Kill Feed */}
-            {killFeed.length > 0 && (
-              <div
-                aria-live="polite"
-                data-testid="kill-feed"
-                className="flex flex-col gap-1 mt-0.5"
-              >
-                {killFeed.slice(0, 4).map((entry) => (
-                  <div
-                    key={entry.id}
-                    className={`px-2 py-1 rounded-xs bg-black/65 border-l-2 text-[11px] leading-snug hud-text-shadow truncate ${
-                      entry.kind === 'elimination'
-                        ? 'border-amber-400 text-amber-200 font-semibold'
-                        : entry.kind === 'hit'
-                          ? 'border-red-400 text-red-200'
-                          : entry.kind === 'zone'
-                            ? 'border-sky-400 text-sky-200'
-                            : entry.kind === 'loot'
-                              ? 'border-emerald-400 text-emerald-200'
-                              : 'border-slate-400 text-slate-200'
-                    }`}
-                  >
-                    {entry.text}
-                  </div>
-                ))}
-              </div>
+            {!mapExpanded && (
+              <TacticalCrosshair
+                lockedOnTarget={crosshairLocked}
+                scoped={scoped}
+                muzzleFlashId={muzzleFlashId}
+                hitMarkerId={hitMarkerId}
+                hitIsElimination={hitIsElimination}
+                coverHitId={coverHitId}
+                showDebugMask={showDebugBoxes}
+                debugMask={debugMask}
+              />
             )}
           </div>
 
-          {/* Top Center: Live Compass + Alive + Zone Timer */}
+          {/* Top Left: Settings + Audio (Row 1), Weapon Pills (Row 2), Active Weapon Card (Row 3), 2v2 Teammate Status Pill (Row 4) */}
+          {!mapExpanded && (
+            <TopLeftHud
+              player={player}
+              muted={muted}
+              reloading={reloading}
+              activeRoomCode={roomData?.code ?? activeRoomCode}
+              teammateStatus={teammateStatus}
+              onOpenSettings={() => {
+                setBackpackOpen(false);
+                setPhase('paused');
+              }}
+              onToggleMute={handleToggleMute}
+              onSelectWeapon={handleSelectWeapon}
+            />
+          )}
+
+          {/* Top Center: Live Compass + 2v2 Team Scoreboard (or Alive) + Zone Timer */}
           <CompassBar
             headingDeg={headingDeg}
             aliveCount={player.aliveCount}
@@ -1224,43 +2142,35 @@ export default function App() {
             zonePhase={zone.phase}
             isOutsideZone={isOutsideZone}
             distanceFromZoneEdge={distanceFromZoneEdge}
+            teamScoreboard={
+              teamCounts
+                ? {
+                    alphaAlive: teamCounts.alphaAlive,
+                    bravoAlive: teamCounts.bravoAlive,
+                    selfTeam,
+                  }
+                : null
+            }
           />
 
-          {/* Top Right: Compact Leaflet Mini-Map (Tap to Expand Full-Screen) */}
+          {/* Top Right: Compact Leaflet Mini-Map (Cyan Teammate Arrow + 3s Enemy Gunshot Pings in 2v2) */}
           <TacticalMap
             playerCoords={coords}
             headingDeg={headingDeg}
             zone={zone}
             loot={loot}
             remotePlayers={remotePlayers}
-            selfUid={user?.uid ?? null}
+            selfUid={effectiveSelfUid}
+            matchMode={roomData?.mode || 'ffa'}
+            selfTeam={selfTeam}
             expanded={mapExpanded}
-            onToggleExpand={() => setMapExpanded((m) => !m)}
+            onToggleExpand={() => {
+              setBackpackOpen(false);
+              setMapExpanded((m) => !m);
+            }}
           />
 
-          {/* Compass-Projected Floating AR Loot + 6m Pick Up Prompt */}
-          {!mapExpanded && (
-            <ArLootOverlay
-              projectedLoot={projectedLoot}
-              onPickUp={(lootId) => void handlePickUpLoot(lootId)}
-            />
-          )}
-
-          {/* Center Dynamic Crosshair, 2x Scope, Muzzle Flash, Hit-Marker, COVER HIT Spark & AI Mask */}
-          {!mapExpanded && (
-            <TacticalCrosshair
-              lockedOnTarget={crosshairLocked}
-              scoped={scoped}
-              muzzleFlashId={muzzleFlashId}
-              hitMarkerId={hitMarkerId}
-              hitIsElimination={hitIsElimination}
-              coverHitId={coverHitId}
-              showDebugMask={showDebugBoxes}
-              debugMask={debugMask}
-            />
-          )}
-
-          {/* Bottom Left: Indoor Simulator Controls (when Simulator Mode is enabled) */}
+          {/* Right Middle (below mini-map): Indoor Simulator Controls */}
           {simulatorMode && !mapExpanded && (
             <SimulatorControls
               headingDeg={headingDeg}
@@ -1269,17 +2179,45 @@ export default function App() {
             />
           )}
 
-          {/* Bottom Center & Right: Vitals, Active Weapon, Quick-Swap, Medkit, Fire/Reload/2x */}
+          {/* 2v2 Knockdown Bleed-out, 3s Revive Channel Button & Friendly-Fire Warning */}
+          {!mapExpanded && isTeamMatch2v2 && (
+            <KnockdownReviveHud
+              selfKnockedDown={selfKnockedDown}
+              selfBleedOutSeconds={selfBleedOutSeconds}
+              teammateKnockedDown={Boolean(teammate?.knockedDown && teammate.isAlive)}
+              teammateName={teammate?.name ?? null}
+              teammateDistanceMeters={teammateDistance}
+              teammateBleedOutSeconds={teammateStatus?.bleedOutSecondsLeft ?? 0}
+              canReviveNow={reviveCheck.canRevive}
+              revivingProgress={revivingProgress}
+              friendlyFireWarning={friendlyFireWarning}
+              onStartRevive={handleStartRevive}
+              onCancelRevive={handleCancelRevive}
+            />
+          )}
+
+          {/* Bottom Left: Compact Utility Column (Backpack, Medkit, Smoke) + Kill Feed underneath */}
+          {!mapExpanded && (
+            <BottomLeftUtilityHud
+              player={player}
+              killFeed={killFeed}
+              backpackOpen={backpackOpen}
+              onToggleBackpack={() => setBackpackOpen((o) => !o)}
+              onUseMedkit={handleUseMedkit}
+              onThrowSmoke={handleThrowSmoke}
+              onApplyArmorPlate={handleApplyArmorPlate}
+            />
+          )}
+
+          {/* Bottom Center (Ultra-Compact Shield & HP) + Bottom Right (Vertical RLD / 2X / FIRE Column) */}
           {!mapExpanded && (
             <WeaponHud
               player={player}
               scoped={scoped}
-              reloading={reloading}
+              reloading={reloading || selfKnockedDown}
               onFire={() => void handleFire()}
               onReload={handleReload}
               onToggleScope={() => setScoped((s) => !s)}
-              onSelectWeapon={handleSelectWeapon}
-              onUseMedkit={handleUseMedkit}
             />
           )}
         </>
@@ -1294,21 +2232,28 @@ export default function App() {
           onToggleDebugBoxes={() => setShowDebugBoxes((d) => !d)}
           muted={muted}
           onToggleMute={handleToggleMute}
-          isMultiplayer={isMultiplayer}
-          roomCode={activeRoomCode}
+          isMultiplayer={isFirebaseRoom || isLocal2v2}
+          roomCode={roomData?.code ?? activeRoomCode}
           onResume={() => setPhase('playing')}
           onRestart={handleStartSoloPractice}
           onExitToTitle={handleExitToTitle}
         />
       )}
 
-      {/* Victory / Defeat Modal */}
+      {/* Victory / Defeat / 2v2 Team Scoreboard & Rematch Modal */}
       {phase === 'gameover' && matchStats && (
         <GameOverModal
           stats={matchStats}
           winnerName={roomData?.winnerName || playerName}
-          isMultiplayer={isMultiplayer}
+          isMultiplayer={isFirebaseRoom}
+          is2v2={isTeamMatch2v2}
+          winnerTeam={matchStats.winnerTeam ?? roomData?.winnerTeam ?? 'none'}
+          scoreboardPlayers={remotePlayers}
+          selfUid={effectiveSelfUid}
+          isRoomHost={isRoomHost}
+          returningToLobby={returningToLobby}
           onPlayAgain={handleStartSoloPractice}
+          onReturnToLobby={isTeamMatch2v2 ? () => void handleReturnToLobby() : undefined}
           onExitToTitle={handleExitToTitle}
         />
       )}

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Compass, Cpu, LogIn, LogOut, Play, ShieldAlert, Users } from 'lucide-react';
+import { Compass, Cpu, LogIn, LogOut, Play, Shield, ShieldAlert, Swords, Users } from 'lucide-react';
 import type { AiModelStatus, PersonalBest } from '../types/game';
 import { sanitizeRoomCode } from '../game/combat';
 
@@ -17,11 +17,13 @@ interface TitleScreenProps {
   onSignOut: () => void;
   playerName: string;
   onPlayerNameChange: (name: string) => void;
-  onCreateMatch: () => Promise<void>;
+  onCreate2v2Match: () => Promise<void>;
+  onCreateFfaMatch: () => Promise<void>;
   onJoinMatch: (roomCode: string) => Promise<void>;
+  onStartLocal2v2Lobby: () => void;
   onStartSoloPractice: () => void;
   lobbyError: string | null;
-  busyAction: 'create' | 'join' | null;
+  busyAction: 'create-2v2' | 'create-ffa' | 'join' | null;
   personalBest: PersonalBest;
 }
 
@@ -39,8 +41,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onSignOut,
   playerName,
   onPlayerNameChange,
-  onCreateMatch,
+  onCreate2v2Match,
+  onCreateFfaMatch,
   onJoinMatch,
+  onStartLocal2v2Lobby,
   onStartSoloPractice,
   lobbyError,
   busyAction,
@@ -66,11 +70,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         }}
       />
 
-      <main className="relative z-10 min-h-full max-w-5xl mx-auto px-5 py-6 sm:py-10 flex flex-col justify-between gap-6">
+      <main className="relative z-10 min-h-full max-w-5xl mx-auto px-5 py-6 sm:py-8 flex flex-col justify-between gap-6">
         {/* Top Brand + Account Strip */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
           <div className="flex items-center gap-3">
-            {/* Bespoke Inline SVG Tactical Emblem */}
             <svg width="40" height="40" viewBox="0 0 44 44" aria-hidden="true" className="shrink-0">
               <polygon
                 points="22,2 40,12 40,32 22,42 4,32 4,12"
@@ -90,7 +93,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 DROPZONE AR
               </h1>
               <p className="text-xs text-slate-400 mt-1">
-                Real-Life AR Battle Royale · Live AI Vision · GPS Blue Zone
+                Real-Life AR Battle Royale · 3D First-Person Weapons · 2v2 Team Battle
               </p>
             </div>
           </div>
@@ -127,15 +130,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
         {/* Main 2-Column Tactical Staging Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column (7 cols): Multiplayer Match Lobby Controls */}
+          {/* Left Column (7 cols): 2v2 Team Match & Multiplayer Lobby Controls */}
           <section className="lg:col-span-7 bg-[#12161B] border border-white/12 rounded-md p-5 sm:p-6 space-y-5">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-display text-2xl font-bold tracking-wide uppercase text-white flex items-center gap-2">
-                <Users className="w-5 h-5 text-amber-400" />
-                <span>Multiplayer Room</span>
+                <Swords className="w-5 h-5 text-amber-400" />
+                <span>2v2 Team Match &amp; Multiplayer</span>
               </h2>
               <span className="text-xs text-slate-400 font-mono-num">
-                Firebase Sync · 4-Char Code
+                ALPHA vs BRAVO · Synced
               </span>
             </div>
 
@@ -158,23 +161,46 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               />
             </div>
 
-            {/* Create Match Action */}
-            <div className="pt-1">
+            {/* Primary Mode Buttons: Create 2v2 Room + Local 2v2 Bot Test */}
+            <div className="space-y-2.5">
               <button
                 type="button"
-                onClick={() => void onCreateMatch()}
+                data-testid="create-2v2-btn"
+                onClick={() => void onCreate2v2Match()}
                 disabled={busyAction !== null}
-                className="w-full min-h-[50px] px-5 py-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-display text-xl font-extrabold tracking-wider uppercase rounded transition-colors cursor-pointer flex items-center justify-center gap-2"
+                className="w-full min-h-[52px] px-5 py-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-display text-xl font-extrabold tracking-wider uppercase rounded transition-colors cursor-pointer flex items-center justify-center gap-2"
               >
-                <Play className="w-5 h-5 fill-current" />
-                <span>{busyAction === 'create' ? 'Creating Room...' : 'Create Match'}</span>
+                <Users className="w-5 h-5" />
+                <span>{busyAction === 'create-2v2' ? 'Creating 2v2 Room...' : '2v2 Team Match · Create Room'}</span>
               </button>
-              <p className="text-xs text-slate-400 mt-1.5">
-                Generates a 4-character Room Code (e.g. X7K2) and syncs your loot drops &amp; Blue Zone as Host.
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  data-testid="local-2v2-lobby-btn"
+                  onClick={onStartLocal2v2Lobby}
+                  className="min-h-[44px] px-3.5 py-2 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-400/45 font-display text-base font-bold tracking-wider uppercase rounded transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <Shield className="w-4 h-4 text-sky-400" />
+                  <span>2v2 Bot Lobby (Solo Test)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void onCreateFfaMatch()}
+                  disabled={busyAction !== null}
+                  className="min-h-[44px] px-3.5 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-slate-200 border border-white/15 font-display text-base font-bold tracking-wider uppercase rounded transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <Play className="w-4 h-4 text-amber-400" />
+                  <span>{busyAction === 'create-ffa' ? 'Creating...' : 'Create FFA Room'}</span>
+                </button>
+              </div>
+              <p className="text-xs text-slate-400">
+                Create a 4-character Room Code (e.g. A4K9) for up to 4 friends across Team Alpha (Blue) &amp; Team Bravo (Red), or test 2v2 instantly with bots.
               </p>
             </div>
 
-            {/* Divider */}
+            {/* Join Room by 4-Character Code */}
             <div className="border-t border-white/10 pt-4">
               <form onSubmit={handleJoinSubmit} className="space-y-2.5">
                 <label
@@ -190,7 +216,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     maxLength={4}
                     value={roomCodeInput}
                     onChange={(e) => setRoomCodeInput(sanitizeRoomCode(e.target.value))}
-                    placeholder="X7K2"
+                    placeholder="A4K9"
                     className="w-32 sm:w-36 min-h-[46px] px-3 bg-[#0B0D0F] border border-white/20 focus:border-sky-400 focus:outline-none rounded font-mono-num text-lg font-bold tracking-[0.28em] text-center uppercase text-white placeholder:text-slate-600"
                   />
                   <button
@@ -198,7 +224,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     disabled={busyAction !== null || roomCodeInput.length < 4}
                     className="flex-1 min-h-[46px] px-4 py-2 bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-display text-lg font-extrabold tracking-wider uppercase rounded transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                   >
-                    {busyAction === 'join' ? 'Joining...' : 'Join Match'}
+                    {busyAction === 'join' ? 'Joining...' : 'Join Room'}
                   </button>
                 </div>
               </form>
@@ -214,14 +240,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
             )}
 
-            {/* Instant Solo Indoor Practice (Simulator) */}
+            {/* Instant Solo / Simulator Practice */}
             <div className="pt-3 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-semibold text-slate-200">
-                  Instant Solo / Indoor Test Run
+                  Solo / Simulator Practice
                 </div>
                 <p className="text-xs text-slate-400">
-                  Launch directly into the AR HUD without waiting for a lobby.
+                  Drop directly into the AR arena with 3D weapons &amp; AI hit detection.
                 </p>
               </div>
               <button
@@ -235,7 +261,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
           </section>
 
-          {/* Right Column (5 cols): Hardware Readiness, Simulator Mode & Personal Best */}
+          {/* Right Column (5 cols): Hardware Readiness, Motion Sensors & Personal Best */}
           <section className="lg:col-span-5 bg-[#12161B] border border-white/12 rounded-md p-5 sm:p-6 space-y-5">
             <h2 className="font-display text-2xl font-bold tracking-wide uppercase text-white">
               Field Systems
@@ -281,7 +307,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <div>
                 <div className="text-sm font-semibold text-white">Test / Simulator Mode</div>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Adds D-pad / WASD GPS walking and a 0°–360° compass slider for indoor testing.
+                  Enables WASD/D-pad walking bob, mouse weapon sway, and quick Revive testing indoors.
                 </p>
               </div>
               <button
@@ -302,16 +328,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </button>
             </div>
 
-            {/* iOS Compass Permission Button */}
+            {/* iOS Gyroscope, Motion & Compass Permission Button */}
             <div className="flex items-center justify-between gap-3 pb-4 border-b border-white/10">
               <div>
-                <div className="text-sm font-semibold text-white">Compass Sensor (iOS)</div>
+                <div className="text-sm font-semibold text-white">Gyroscope &amp; Motion (iOS)</div>
                 <p className="text-xs text-slate-400 mt-0.5">
                   {compassPermissionState === 'granted'
-                    ? 'Live device compass active.'
+                    ? 'Live gyro tilt, walking bob, and compass active.'
                     : compassPermissionState === 'denied'
-                      ? 'Permission denied. Use Simulator slider.'
-                      : 'Authorize orientation sensor for live AR loot.'}
+                      ? 'Permission denied. Mouse & Simulator controls active.'
+                      : 'Authorize gyroscope, accelerometer & compass sensors.'}
                 </p>
               </div>
               <button
@@ -321,7 +347,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               >
                 <Compass className="w-4 h-4 text-amber-400" />
                 <span>
-                  {compassPermissionState === 'granted' ? 'Compass Active' : 'Enable Compass'}
+                  {compassPermissionState === 'granted' ? 'Sensors Active' : 'Enable Sensors'}
                 </span>
               </button>
             </div>
@@ -350,9 +376,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </section>
         </div>
 
-        {/* Clean Flat Single-Line Control Hint */}
-        <footer className="text-center text-xs text-slate-400 font-mono-num pt-2">
-          WASD Move · Slider Rotate · Space/Tap Fire · R Reload · Z 2x Scope · M Map · Esc Pause
+        <footer className="text-center text-xs text-slate-400 font-mono-num pt-1">
+          WASD Move · Mouse/Gyro Aim &amp; Sway · Space/Tap Fire · R Reload · Z 2x ADS · 1/2 Swap · M Map · Esc Pause
         </footer>
       </main>
     </div>

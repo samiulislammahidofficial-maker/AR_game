@@ -114,7 +114,7 @@ export const ArLootOverlay: React.FC<ArLootOverlayProps> = ({
 
       {/* Automatic Glowing Pickup Prompt when within 6 meters (top stacking layer above HUD) */}
       {nearestPickable && (
-        <div className="pointer-events-auto fixed bottom-44 left-1/2 -translate-x-1/2 z-40">
+        <div className="pointer-events-auto fixed bottom-16 left-1/2 -translate-x-1/2 z-40">
           <button
             type="button"
             onClick={() => onPickUp(nearestPickable.item.id)}

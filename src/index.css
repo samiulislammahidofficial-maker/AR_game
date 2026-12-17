@@ -82,16 +82,66 @@
 @keyframes hitmarker-pop {
   0% {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1.35);
+    transform: translate(-50%, -50%) scale(1.45);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.06);
+  }
+  55% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(1.02);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(0.95);
+    transform: translate(-50%, -50%) scale(0.96);
   }
 }
 
 .animate-hitmarker {
-  animation: hitmarker-pop 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: hitmarker-pop 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes hitmarker-radial-burst {
+  0% {
+    opacity: 0.98;
+    transform: translate(-50%, -50%) scale(0.32);
+  }
+  28% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(1.16);
+  }
+  58% {
+    opacity: 0.62;
+    transform: translate(-50%, -50%) scale(1.45);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.85);
+  }
+}
+
+.animate-hitmarker-burst {
+  animation: hitmarker-radial-burst 540ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes hitmarker-ring-expand {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.38);
+  }
+  40% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(1.32);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.15);
+  }
+}
+
+.animate-hitmarker-ring {
+  animation: hitmarker-ring-expand 500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @keyframes cover-spark-burst {
@@ -124,6 +174,51 @@
 
 .animate-holo-float {
   animation: holo-float 2.4s ease-in-out infinite;
+}
+
+@keyframes smoke-screen-fade {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.96;
+  }
+  72% {
+    opacity: 0.88;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes smoke-plume-drift-left {
+  0% {
+    transform: translate(-10%, 14%) scale(0.75);
+  }
+  100% {
+    transform: translate(18%, -12%) scale(1.25);
+  }
+}
+
+@keyframes smoke-plume-drift-right {
+  0% {
+    transform: translate(10%, 16%) scale(0.72);
+  }
+  100% {
+    transform: translate(-18%, -10%) scale(1.28);
+  }
+}
+
+.animate-smoke-screen {
+  animation: smoke-screen-fade 4.5s ease-out forwards;
+}
+
+.animate-smoke-plume-left {
+  animation: smoke-plume-drift-left 4.5s ease-out forwards;
+}
+
+.animate-smoke-plume-right {
+  animation: smoke-plume-drift-right 4.5s ease-out forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

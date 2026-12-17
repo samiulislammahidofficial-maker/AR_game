@@ -1,5 +1,6 @@
 import React from 'react';
 import { getCardinalDirection, normalizeAngleDegrees } from '../game/geo';
+import type { TeamId } from '../types/game';
 
 interface CompassBarProps {
   headingDeg: number;
@@ -9,6 +10,11 @@ interface CompassBarProps {
   zonePhase: number;
   isOutsideZone: boolean;
   distanceFromZoneEdge: number;
+  teamScoreboard?: {
+    alphaAlive: number;
+    bravoAlive: number;
+    selfTeam: TeamId;
+  } | null;
 }
 
 const COMPASS_POINTS: Array<{ deg: number; label: string; major: boolean }> = [
@@ -53,12 +59,12 @@ export const CompassBar: React.FC<CompassBarProps> = ({
   zonePhase,
   isOutsideZone,
   distanceFromZoneEdge,
+  teamScoreboard = null,
 }) => {
   const normalized = normalizeAngleDegrees(headingDeg);
   const roundedHeading = Math.round(normalized) % 360;
   const cardinal = getCardinalDirection(normalized);
 
-  // Visible compass window: +/- 65 degrees around center
   const visibleTicks = COMPASS_POINTS.map((pt) => {
     let delta = pt.deg - normalized;
     if (delta > 180) delta -= 360;
@@ -67,10 +73,9 @@ export const CompassBar: React.FC<CompassBarProps> = ({
   }).filter((pt) => Math.abs(pt.delta) <= 68);
 
   return (
-    <div className="pointer-events-none fixed top-2 left-2 right-[108px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-30 flex flex-col items-center sm:w-[340px]">
+    <div className="pointer-events-none fixed top-2 left-2 right-[108px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-30 flex flex-col items-center sm:w-[372px]">
       {/* Compass Ribbon */}
       <div className="relative w-full h-9 overflow-hidden bg-black/60 border-b border-white/20 rounded-sm">
-        {/* Center indicator triangle */}
         <div
           aria-hidden="true"
           className="absolute top-0 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[5px] border-r-[5px] border-t-[6px] border-l-transparent border-r-transparent border-t-amber-400 z-10"
@@ -106,34 +111,52 @@ export const CompassBar: React.FC<CompassBarProps> = ({
         })}
       </div>
 
-      {/* Compact Numeric Heading + Alive + Zone Timer Row */}
-      <div className="mt-1 flex items-center justify-center gap-3 px-2.5 py-0.5 bg-black/65 rounded-sm border border-white/10 text-xs hud-text-shadow">
+      {/* Compact Numeric Heading + Team Scoreboard (or Alive) + Zone Timer Row */}
+      <div className="mt-1 flex items-center justify-center gap-2 sm:gap-2.5 px-2.5 py-0.5 bg-black/70 rounded-sm border border-white/12 text-xs hud-text-shadow">
         <div className="flex items-baseline gap-1">
-          <span className="font-mono-num font-bold text-amber-400">
-            {roundedHeading}°
-          </span>
-          <span className="font-display text-xs font-bold text-slate-300">
-            {cardinal}
-          </span>
+          <span className="font-mono-num font-bold text-amber-400">{roundedHeading}°</span>
+          <span className="font-display text-xs font-bold text-slate-300">{cardinal}</span>
         </div>
 
         <span aria-hidden="true" className="text-white/25">
           |
         </span>
 
-        <div className="flex items-baseline gap-1" aria-label={`Alive players: ${aliveCount}`}>
-          <span className="font-mono-num font-bold text-white">{aliveCount}</span>
-          <span className="text-[10px] tracking-wider uppercase text-slate-300 font-semibold">
-            Alive
-          </span>
-        </div>
+        {teamScoreboard ? (
+          <div
+            data-testid="team-scoreboard"
+            aria-label={`Team Alpha ${teamScoreboard.alphaAlive} alive versus Team Bravo ${teamScoreboard.bravoAlive} alive`}
+            className="flex items-center gap-1.5 font-display text-xs font-extrabold tracking-wider uppercase whitespace-nowrap"
+          >
+            <span className="text-sky-400">
+              ALPHA{' '}
+              <span className="font-mono-num px-1 py-0.5 bg-sky-500/25 border border-sky-400/50 rounded-sm text-sky-200">
+                {teamScoreboard.alphaAlive}
+              </span>
+            </span>
+            <span className="text-[10px] text-slate-400 font-semibold lowercase">vs</span>
+            <span className="text-red-400">
+              <span className="font-mono-num px-1 py-0.5 bg-red-500/25 border border-red-400/50 rounded-sm text-red-200">
+                {teamScoreboard.bravoAlive}
+              </span>{' '}
+              BRAVO
+            </span>
+          </div>
+        ) : (
+          <div className="flex items-baseline gap-1" aria-label={`Alive players: ${aliveCount}`}>
+            <span className="font-mono-num font-bold text-white">{aliveCount}</span>
+            <span className="text-[10px] tracking-wider uppercase text-slate-300 font-semibold">
+              Alive
+            </span>
+          </div>
+        )}
 
         <span aria-hidden="true" className="text-white/25">
           |
         </span>
 
         <div
-          className={`flex items-baseline gap-1 ${
+          className={`flex items-baseline gap-1 whitespace-nowrap ${
             isOutsideZone ? 'text-sky-300' : 'text-sky-400'
           }`}
           aria-label={`Zone phase ${zonePhase}, radius ${Math.round(zoneRadiusMeters)} meters, next shrink in ${Math.ceil(zoneSecondsLeft)} seconds`}
@@ -141,10 +164,8 @@ export const CompassBar: React.FC<CompassBarProps> = ({
           <span className="text-[10px] uppercase font-semibold tracking-wider text-sky-300/80">
             Z{zonePhase}
           </span>
-          <span className="font-mono-num font-bold">
-            {formatTimer(zoneSecondsLeft)}
-          </span>
-          <span className="font-mono-num text-[10px] text-slate-300">
+          <span className="font-mono-num font-bold">{formatTimer(zoneSecondsLeft)}</span>
+          <span className="hidden sm:inline font-mono-num text-[10px] text-slate-300">
             ({Math.round(zoneRadiusMeters)}m)
           </span>
         </div>

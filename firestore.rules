@@ -41,6 +41,10 @@ service cloud.firestore {
       return w is string && w.size() <= 16 && w in ['pistol', 'akm', 'm416', 'awm'];
     }
 
+    function isValidTeam(t) {
+      return t is string && t.size() <= 8 && t in ['none', 'alpha', 'bravo'];
+    }
+
     function isRoomMember(roomId) {
       return exists(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid));
     }
@@ -50,21 +54,27 @@ service cloud.firestore {
         get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid;
     }
 
+    function getCallerTeam(roomId) {
+      return get(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid)).data.team;
+    }
+
     // --- Validation Blueprints (Anti-Update-Gap) ---
     function isValidRoom(data, roomId) {
       return data.keys().hasAll([
-          'code', 'hostId', 'status',
+          'code', 'hostId', 'mode', 'fillWithBots', 'status',
           'zoneCenterLat', 'zoneCenterLng', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink',
-          'winnerId', 'winnerName', 'playerCount', 'createdAt', 'updatedAt'
+          'winnerId', 'winnerName', 'winnerTeam', 'playerCount', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'code', 'hostId', 'status',
+          'code', 'hostId', 'mode', 'fillWithBots', 'status',
           'zoneCenterLat', 'zoneCenterLng', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink',
-          'winnerId', 'winnerName', 'playerCount', 'createdAt', 'updatedAt'
+          'winnerId', 'winnerName', 'winnerTeam', 'playerCount', 'createdAt', 'updatedAt'
         ]) &&
         isValidRoomCode(data.code) &&
         data.code == roomId &&
         data.hostId is string && data.hostId.size() >= 1 && data.hostId.size() <= 128 &&
+        data.mode is string && data.mode.size() <= 8 && data.mode in ['ffa', '2v2'] &&
+        data.fillWithBots is bool &&
         data.status is string && data.status.size() <= 16 && data.status in ['lobby', 'playing', 'finished'] &&
         isValidLat(data.zoneCenterLat) &&
         isValidLng(data.zoneCenterLng) &&
@@ -73,6 +83,7 @@ service cloud.firestore {
         data.secondsUntilNextShrink is number && data.secondsUntilNextShrink >= 0 && data.secondsUntilNextShrink <= 300 &&
         data.winnerId is string && data.winnerId.size() <= 128 &&
         data.winnerName is string && data.winnerName.size() <= 24 &&
+        isValidTeam(data.winnerTeam) &&
         data.playerCount is number && data.playerCount >= 1 && data.playerCount <= 50 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -80,16 +91,23 @@ service cloud.firestore {
 
     function isValidRoomPlayer(data, playerId) {
       return data.keys().hasAll([
-          'uid', 'name', 'isHost', 'lat', 'lng', 'heading',
-          'hp', 'armor', 'weapon', 'isAlive', 'eliminations', 'joinedAt', 'updatedAt'
+          'uid', 'name', 'isHost', 'isBot', 'team', 'ready',
+          'lat', 'lng', 'heading', 'hp', 'armor', 'weapon',
+          'isAlive', 'knockedDown', 'bleedOutEndsAt', 'lastShotAt',
+          'eliminations', 'damageDealt', 'joinedAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'uid', 'name', 'isHost', 'lat', 'lng', 'heading',
-          'hp', 'armor', 'weapon', 'isAlive', 'eliminations', 'joinedAt', 'updatedAt'
+          'uid', 'name', 'isHost', 'isBot', 'team', 'ready',
+          'lat', 'lng', 'heading', 'hp', 'armor', 'weapon',
+          'isAlive', 'knockedDown', 'bleedOutEndsAt', 'lastShotAt',
+          'eliminations', 'damageDealt', 'joinedAt', 'updatedAt'
         ]) &&
         data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == playerId &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 24 &&
         data.isHost is bool &&
+        data.isBot is bool &&
+        isValidTeam(data.team) &&
+        data.ready is bool &&
         isValidLat(data.lat) &&
         isValidLng(data.lng) &&
         data.heading is number && data.heading >= 0 && data.heading <= 360 &&
@@ -97,7 +115,11 @@ service cloud.firestore {
         data.armor is number && data.armor >= 0 && data.armor <= 100 &&
         isValidWeapon(data.weapon) &&
         data.isAlive is bool &&
+        data.knockedDown is bool &&
+        data.bleedOutEndsAt is number && data.bleedOutEndsAt >= 0 && data.bleedOutEndsAt <= 9999999999999 &&
+        data.lastShotAt is number && data.lastShotAt >= 0 && data.lastShotAt <= 9999999999999 &&
         data.eliminations is number && data.eliminations >= 0 && data.eliminations <= 100 &&
+        data.damageDealt is number && data.damageDealt >= 0 && data.damageDealt <= 99999 &&
         data.joinedAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -152,6 +174,7 @@ service cloud.firestore {
         incoming().status == 'lobby' &&
         incoming().winnerId == '' &&
         incoming().winnerName == '' &&
+        incoming().winnerTeam == 'none' &&
         incoming().playerCount == 1 &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
@@ -159,43 +182,60 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
         isValidRoomCode(roomId) &&
         isValidRoom(incoming(), roomId) &&
-        // Terminal State Locking: finished rooms cannot be mutated
-        existing().status != 'finished' &&
         // Immortal fields
         incoming().code == existing().code &&
         incoming().hostId == existing().hostId &&
+        incoming().mode == existing().mode &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          // Action 1: Host starts match (lobby -> playing)
+          // Action 1: Host toggles Fill Empty Slots with Bots in lobby
+          (
+            existing().hostId == request.auth.uid &&
+            existing().status == 'lobby' &&
+            incoming().status == 'lobby' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fillWithBots', 'updatedAt'])
+          ) ||
+          // Action 2: Host starts match (lobby -> playing)
           (
             existing().hostId == request.auth.uid &&
             existing().status == 'lobby' &&
             incoming().status == 'playing' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'zoneCenterLat', 'zoneCenterLng', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink', 'updatedAt'])
           ) ||
-          // Action 2: Host syncs Blue Zone shrink state
+          // Action 3: Host syncs Blue Zone shrink state
           (
             existing().hostId == request.auth.uid &&
             existing().status == 'playing' &&
             incoming().status == 'playing' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['zoneRadius', 'zonePhase', 'secondsUntilNextShrink', 'updatedAt'])
           ) ||
-          // Action 3: Joining player atomically increments playerCount while creating player doc
+          // Action 4: Joining player atomically increments playerCount while creating player doc
           (
             existing().status == 'lobby' &&
             incoming().status == 'lobby' &&
             incoming().playerCount == existing().playerCount + 1 &&
+            (existing().mode != '2v2' || incoming().playerCount <= 4) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'updatedAt']) &&
             existsAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid))
           ) ||
-          // Action 4: Host or surviving member declares Victory (playing -> finished)
+          // Action 5: Host or surviving member declares Victory (playing -> finished)
           (
             existing().status == 'playing' &&
             incoming().status == 'finished' &&
             incoming().winnerId.size() >= 1 &&
             incoming().winnerName.size() >= 1 &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerId', 'winnerName', 'updatedAt']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerId', 'winnerName', 'winnerTeam', 'updatedAt']) &&
             isRoomMember(roomId)
+          ) ||
+          // Action 6: Host returns finished room back to lobby for an immediate rematch
+          (
+            existing().hostId == request.auth.uid &&
+            existing().status == 'finished' &&
+            incoming().status == 'lobby' &&
+            incoming().winnerId == '' &&
+            incoming().winnerName == '' &&
+            incoming().winnerTeam == 'none' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerId', 'winnerName', 'winnerTeam', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink', 'updatedAt'])
           )
         );
 
@@ -214,15 +254,30 @@ service cloud.firestore {
           isValidRoomCode(roomId) &&
           isValidId(playerId) &&
           isValidRoomPlayer(incoming(), playerId) &&
-          playerId == request.auth.uid &&
           incoming().hp == 100 &&
           incoming().isAlive == true &&
+          incoming().knockedDown == false &&
+          incoming().bleedOutEndsAt == 0 &&
           incoming().eliminations == 0 &&
+          incoming().damageDealt == 0 &&
           incoming().joinedAt == request.time &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/rooms/$(roomId)) &&
-          get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'lobby' &&
-          incoming().isHost == (get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid);
+          get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'lobby' && (
+            // Human joins as self
+            (
+              playerId == request.auth.uid &&
+              incoming().isBot == false &&
+              incoming().isHost == (get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid)
+            ) ||
+            // Host spawns a bot slot in 2v2 lobby
+            (
+              isRoomHost(roomId) &&
+              incoming().isBot == true &&
+              incoming().isHost == false &&
+              playerId.matches('^bot-[a-z0-9\\-]+$')
+            )
+          );
 
         allow update: if isSignedIn() &&
           isValidRoomCode(roomId) &&
@@ -230,29 +285,91 @@ service cloud.firestore {
           isValidRoomPlayer(incoming(), playerId) &&
           incoming().uid == existing().uid &&
           incoming().isHost == existing().isHost &&
+          incoming().isBot == existing().isBot &&
           incoming().joinedAt == existing().joinedAt &&
           incoming().updatedAt == request.time &&
-          exists(/databases/$(database)/documents/rooms/$(roomId)) &&
-          get(/databases/$(database)/documents/rooms/$(roomId)).data.status != 'finished' && (
-            // Action 1: Self telemetry / weapon / heal / zone damage update
+          exists(/databases/$(database)/documents/rooms/$(roomId)) && (
+            // Action 1: Self lobby team switch / ready toggle
             (
               request.auth.uid == playerId &&
+              existing().isBot == false &&
+              get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'lobby' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['team', 'ready', 'name', 'updatedAt'])
+            ) ||
+            // Action 2: Self live telemetry / combat / bleed-out / shot ping update during play
+            (
+              request.auth.uid == playerId &&
+              existing().isBot == false &&
+              get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'playing' &&
+              incoming().team == existing().team &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'name', 'lat', 'lng', 'heading', 'hp', 'armor', 'weapon', 'isAlive', 'eliminations', 'updatedAt'
+                'name', 'lat', 'lng', 'heading', 'hp', 'armor', 'weapon',
+                'isAlive', 'knockedDown', 'bleedOutEndsAt', 'lastShotAt',
+                'eliminations', 'damageDealt', 'updatedAt'
               ])
             ) ||
-            // Action 2: Opponent hit registration (only reduce HP/armor, cannot heal or alter weapon/coords)
+            // Action 3: Host controls bot movement / combat during play or lobby
+            (
+              isRoomHost(roomId) &&
+              existing().isBot == true &&
+              get(/databases/$(database)/documents/rooms/$(roomId)).data.status != 'finished' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'team', 'ready', 'lat', 'lng', 'heading', 'hp', 'armor', 'weapon',
+                'isAlive', 'knockedDown', 'bleedOutEndsAt', 'lastShotAt',
+                'eliminations', 'damageDealt', 'updatedAt'
+              ])
+            ) ||
+            // Action 4: Host resets player vitals & scores for rematch when returning to lobby
+            (
+              isRoomHost(roomId) &&
+              get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'finished' &&
+              incoming().hp == 100 &&
+              incoming().armor == 25 &&
+              incoming().isAlive == true &&
+              incoming().knockedDown == false &&
+              incoming().bleedOutEndsAt == 0 &&
+              incoming().lastShotAt == 0 &&
+              incoming().eliminations == 0 &&
+              incoming().damageDealt == 0 &&
+              incoming().ready == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'hp', 'armor', 'weapon', 'isAlive', 'knockedDown', 'bleedOutEndsAt',
+                'lastShotAt', 'eliminations', 'damageDealt', 'ready', 'updatedAt'
+              ])
+            ) ||
+            // Action 5: Opponent hit registration (strict friendly-fire block in 2v2!)
             (
               request.auth.uid != playerId &&
+              isRoomMember(roomId) &&
+              get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'playing' &&
               existing().isAlive == true &&
+              (existing().team == 'none' || getCallerTeam(roomId) != existing().team) &&
               incoming().hp <= existing().hp &&
               incoming().armor <= existing().armor &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['hp', 'armor', 'isAlive', 'updatedAt']) &&
-              isRoomMember(roomId)
+              incoming().diff(existing()).affectedKeys().hasOnly(['hp', 'armor', 'isAlive', 'knockedDown', 'bleedOutEndsAt', 'updatedAt'])
+            ) ||
+            // Action 6: Teammate revive (same team only, target must be knocked down, restores to 50 HP)
+            (
+              request.auth.uid != playerId &&
+              isRoomMember(roomId) &&
+              get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'playing' &&
+              existing().isAlive == true &&
+              existing().knockedDown == true &&
+              existing().team != 'none' &&
+              getCallerTeam(roomId) == existing().team &&
+              incoming().knockedDown == false &&
+              incoming().hp == 50 &&
+              incoming().bleedOutEndsAt == 0 &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['hp', 'knockedDown', 'bleedOutEndsAt', 'updatedAt'])
             )
           );
 
-        allow delete: if false;
+        allow delete: if isSignedIn() &&
+          isValidRoomCode(roomId) &&
+          isValidId(playerId) &&
+          isRoomHost(roomId) &&
+          existing().isBot == true &&
+          get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'lobby';
       }
 
       // --- Loot Subcollection ---
@@ -280,12 +397,23 @@ service cloud.firestore {
           isValidRoomLoot(incoming(), lootId) &&
           incoming().id == existing().id &&
           incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          existing().taken == false &&
-          incoming().taken == true &&
-          incoming().takenBy == request.auth.uid &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['taken', 'takenBy', 'updatedAt']) &&
-          isRoomMember(roomId);
+          incoming().updatedAt == request.time && (
+            // Action 1: Member claims uncollected loot
+            (
+              existing().taken == false &&
+              incoming().taken == true &&
+              incoming().takenBy == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['taken', 'takenBy', 'updatedAt']) &&
+              isRoomMember(roomId)
+            ) ||
+            // Action 2: Host resets loot for rematch
+            (
+              isRoomHost(roomId) &&
+              incoming().taken == false &&
+              incoming().takenBy == '' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['taken', 'takenBy', 'updatedAt'])
+            )
+          );
 
         allow delete: if false;
       }

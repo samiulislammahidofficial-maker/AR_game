@@ -108,31 +108,118 @@ class TacticalAudioEngine {
     osc.stop(now + 0.04);
   }
 
-  public playReload(): void {
+  public playMagRelease(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // 3 metallic clacks: mag out -> mag in -> bolt rack
-    const clicks = [
-      { t: 0, f1: 420, f2: 240, d: 0.05 },
-      { t: 0.24, f1: 580, f2: 360, d: 0.06 },
-      { t: 0.52, f1: 1120, f2: 760, d: 0.08 },
-    ];
+    // Metallic catch click + slide friction
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(210, now + 0.065);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.085);
 
-    for (const c of clicks) {
+    const slide = ctx.createBufferSource();
+    slide.buffer = this.createNoiseBuffer(ctx, 0.12);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1400, now + 0.03);
+    bp.Q.value = 1.6;
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(0.09, now + 0.03);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    slide.connect(bp);
+    bp.connect(sGain);
+    sGain.connect(ctx.destination);
+    slide.start(now + 0.03);
+    slide.stop(now + 0.15);
+  }
+
+  public playMagInsert(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Polymer thump + crisp lock-in snap
+    const thump = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(240, now);
+    thump.frequency.exponentialRampToValueAtTime(95, now + 0.07);
+    tGain.gain.setValueAtTime(0.22, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    thump.connect(tGain);
+    tGain.connect(ctx.destination);
+    thump.start(now);
+    thump.stop(now + 0.09);
+
+    const click = ctx.createOscillator();
+    const cGain = ctx.createGain();
+    click.type = 'square';
+    click.frequency.setValueAtTime(860, now + 0.045);
+    click.frequency.exponentialRampToValueAtTime(420, now + 0.09);
+    cGain.gain.setValueAtTime(0.14, now + 0.045);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    click.connect(cGain);
+    cGain.connect(ctx.destination);
+    click.start(now + 0.045);
+    click.stop(now + 0.11);
+  }
+
+  public playBoltRack(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Pull back metallic scrape -> crisp spring snap forward
+    const stages = [
+      { t: 0, f1: 780, f2: 1180, d: 0.075, g: 0.15 },
+      { t: 0.11, f1: 1420, f2: 640, d: 0.09, g: 0.22 },
+    ];
+    for (const s of stages) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(c.f1, now + c.t);
-      osc.frequency.exponentialRampToValueAtTime(c.f2, now + c.t + c.d);
-      gain.gain.setValueAtTime(0.13, now + c.t);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + c.t + c.d);
+      osc.frequency.setValueAtTime(s.f1, now + s.t);
+      osc.frequency.exponentialRampToValueAtTime(s.f2, now + s.t + s.d);
+      gain.gain.setValueAtTime(s.g, now + s.t);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + s.t + s.d + 0.01);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(now + c.t);
-      osc.stop(now + c.t + c.d + 0.01);
+      osc.start(now + s.t);
+      osc.stop(now + s.t + s.d + 0.02);
     }
+  }
+
+  public playWeaponSwap(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const rustle = ctx.createBufferSource();
+    rustle.buffer = this.createNoiseBuffer(ctx, 0.14);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(950, now);
+    const rGain = ctx.createGain();
+    rGain.gain.setValueAtTime(0.08, now);
+    rGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    rustle.connect(lp);
+    lp.connect(rGain);
+    rGain.connect(ctx.destination);
+    rustle.start(now);
+    rustle.stop(now + 0.15);
+  }
+
+  public playReload(): void {
+    this.playMagRelease();
   }
 
   public playHitMarker(isElimination: boolean = false): void {
@@ -273,6 +360,45 @@ class TacticalAudioEngine {
     pingGain.connect(ctx.destination);
     ping.start(now);
     ping.stop(now + 0.13);
+  }
+
+  public playSmokeGrenade(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Initial canister pin pop
+    const pop = ctx.createOscillator();
+    const popGain = ctx.createGain();
+    pop.type = 'triangle';
+    pop.frequency.setValueAtTime(520, now);
+    pop.frequency.exponentialRampToValueAtTime(160, now + 0.06);
+    popGain.gain.setValueAtTime(0.18, now);
+    popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    pop.connect(popGain);
+    popGain.connect(ctx.destination);
+    pop.start(now);
+    pop.stop(now + 0.08);
+
+    // Pressurized gas hiss
+    const hiss = ctx.createBufferSource();
+    hiss.buffer = this.createNoiseBuffer(ctx, 1.15);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1600, now + 0.04);
+    filter.frequency.exponentialRampToValueAtTime(750, now + 1.15);
+    filter.Q.value = 0.7;
+
+    const hissGain = ctx.createGain();
+    hissGain.gain.setValueAtTime(0.001, now);
+    hissGain.gain.linearRampToValueAtTime(0.22, now + 0.14);
+    hissGain.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
+
+    hiss.connect(filter);
+    filter.connect(hissGain);
+    hissGain.connect(ctx.destination);
+    hiss.start(now + 0.03);
+    hiss.stop(now + 1.18);
   }
 }
 

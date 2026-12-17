@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   advanceBlueZone,
+  applyArmorPlate,
   applyLootPickup,
   applyMedkitHeal,
   applyReload,
+  applySmokeGrenade,
   applyWeaponShot,
   calculateArmorAbsorbedDamage,
   createInitialBlueZone,
@@ -14,6 +16,7 @@ import {
   findMultiplayerHitTarget,
   generateLootDrops,
   generateRoomCode,
+  getBackpackSummary,
   WEAPON_SPECS,
 } from './combat';
 import { DEFAULT_SIM_COORDS, haversineDistanceMeters, offsetCoordinates } from './geo';
@@ -28,23 +31,54 @@ test('generateLootDrops spawns 8 items strictly within 45 meters', () => {
   }
 });
 
-test('weapon specs apply exact requested damage values and reload mechanics', () => {
+test('weapon specs and starting loadout apply exact requested damage, ammo, and reload mechanics', () => {
   assert.equal(WEAPON_SPECS.pistol.damage, 20);
   assert.equal(WEAPON_SPECS.akm.damage, 35);
   assert.equal(WEAPON_SPECS.m416.damage, 30);
   assert.equal(WEAPON_SPECS.awm.damage, 80);
 
-  let state = createInitialPlayerState();
+  const state = createInitialPlayerState();
+  assert.equal(state.weapons.length, 2);
+  assert.equal(state.weapons[0].id, 'm416');
+  assert.equal(state.weapons[0].ammoInMag, 30);
+  assert.equal(state.weapons[0].reserveAmmo, 90);
+  assert.equal(state.weapons[1].id, 'pistol');
+  assert.equal(state.weapons[1].ammoInMag, 8);
+  assert.equal(state.weapons[1].reserveAmmo, 36);
+
   const shot = applyWeaponShot(state, true);
   assert.equal(shot.fired, true);
   assert.equal(shot.hit, true);
-  assert.equal(shot.damageApplied, 20);
-  assert.equal(shot.nextState.weapons[0].ammoInMag, 11);
+  assert.equal(shot.damageApplied, 30);
+  assert.equal(shot.nextState.weapons[0].ammoInMag, 29);
 
   const reloaded = applyReload(shot.nextState);
   assert.equal(reloaded.reloaded, true);
   assert.equal(reloaded.bulletsLoaded, 1);
-  assert.equal(reloaded.nextState.weapons[0].ammoInMag, 12);
+  assert.equal(reloaded.nextState.weapons[0].ammoInMag, 30);
+  assert.equal(reloaded.nextState.weapons[0].reserveAmmo, 89);
+});
+
+test('backpack starts at 68% capacity and smoke grenades and armor plates update state', () => {
+  const state = createInitialPlayerState();
+  const initialPack = getBackpackSummary(state);
+  assert.equal(initialPack.ammo556, 90);
+  assert.equal(initialPack.ammo9mm, 36);
+  assert.equal(initialPack.medkits, 1);
+  assert.equal(initialPack.smokeGrenades, 2);
+  assert.equal(initialPack.armorPlates, 2);
+  assert.equal(initialPack.capacityPercent, 68);
+
+  const smoked = applySmokeGrenade(state);
+  assert.equal(smoked.thrown, true);
+  assert.equal(smoked.remaining, 1);
+  assert.equal(getBackpackSummary(smoked.nextState).capacityPercent, 60);
+
+  const plated = applyArmorPlate(smoked.nextState);
+  assert.equal(plated.applied, true);
+  assert.equal(plated.amount, 25);
+  assert.equal(plated.nextState.armor, 50);
+  assert.equal(plated.nextState.armorPlates, 1);
 });
 
 test('findCrosshairPersonHit detects person inside center zone and respects 2x zoom', () => {

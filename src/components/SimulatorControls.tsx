@@ -19,7 +19,7 @@ export const SimulatorControls: React.FC<SimulatorControlsProps> = ({
   return (
     <div
       data-testid="simulator-controls"
-      className="pointer-events-auto fixed bottom-44 left-2.5 sm:bottom-3 sm:left-3 z-30 flex flex-col gap-1.5 sm:gap-2 bg-black/75 border border-amber-400/40 rounded-md p-2 sm:p-2.5 w-[158px] sm:w-[216px]"
+      className="pointer-events-auto fixed top-[264px] right-2 sm:top-[164px] sm:right-3 z-30 flex flex-col gap-1.5 sm:gap-2 bg-black/75 border border-amber-400/40 rounded-md p-2 sm:p-2.5 w-[148px] sm:w-[206px]"
     >
       <div className="flex items-center justify-between text-[10px] font-mono-num text-amber-300 uppercase tracking-wider">
         <span className="font-bold">Simulator Controls</span>

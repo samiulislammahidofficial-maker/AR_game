@@ -17,8 +17,8 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     name: 'P92 Pistol',
     role: 'Sidearm',
     damage: 20,
-    magSize: 12,
-    initialReserve: 48,
+    magSize: 8,
+    initialReserve: 36,
     fireRateMs: 220,
     reloadMs: 1100,
     rarity: 'common',
@@ -26,7 +26,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
   akm: {
     id: 'akm',
     name: 'AKM',
-    role: '7.62mm Assault',
+    role: 'Assault Rifle',
     damage: 35,
     magSize: 30,
     initialReserve: 90,
@@ -37,7 +37,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
   m416: {
     id: 'm416',
     name: 'M416',
-    role: '5.56mm Tactical',
+    role: 'Assault Rifle',
     damage: 30,
     magSize: 30,
     initialReserve: 90,
@@ -66,18 +66,26 @@ export const ENEMY_MAX_HP = 100;
 export const INITIAL_ALIVE_COUNT = 12;
 
 export function createInitialPlayerState(): PlayerState {
-  const starterSpec = WEAPON_SPECS.pistol;
+  const m416Spec = WEAPON_SPECS.m416;
+  const pistolSpec = WEAPON_SPECS.pistol;
   return {
     hp: 100,
     maxHp: 100,
     armor: 25,
     maxArmor: 100,
     medkits: 1,
+    smokeGrenades: 2,
+    armorPlates: 2,
     weapons: [
       {
+        id: 'm416',
+        ammoInMag: m416Spec.magSize,
+        reserveAmmo: m416Spec.initialReserve,
+      },
+      {
         id: 'pistol',
-        ammoInMag: starterSpec.magSize,
-        reserveAmmo: starterSpec.initialReserve,
+        ammoInMag: pistolSpec.magSize,
+        reserveAmmo: pistolSpec.initialReserve,
       },
     ],
     activeWeaponIndex: 0,
@@ -415,6 +423,101 @@ export function applyMedkitHeal(state: PlayerState): {
     },
     healed: true,
     amount,
+  };
+}
+
+/** Throw a Smoke Grenade to deploy a tactical visual screen. */
+export function applySmokeGrenade(state: PlayerState): {
+  nextState: PlayerState;
+  thrown: boolean;
+  remaining: number;
+} {
+  if (state.smokeGrenades <= 0) {
+    return { nextState: state, thrown: false, remaining: 0 };
+  }
+  const remaining = state.smokeGrenades - 1;
+  return {
+    nextState: {
+      ...state,
+      smokeGrenades: remaining,
+    },
+    thrown: true,
+    remaining,
+  };
+}
+
+/** Apply an Armor Plate from the backpack to restore +25 Shield/Armor. */
+export function applyArmorPlate(state: PlayerState): {
+  nextState: PlayerState;
+  applied: boolean;
+  amount: number;
+} {
+  if (state.armorPlates <= 0 || state.armor >= state.maxArmor) {
+    return { nextState: state, applied: false, amount: 0 };
+  }
+  const nextArmor = Math.min(state.maxArmor, state.armor + 25);
+  const amount = Math.round(nextArmor - state.armor);
+  return {
+    nextState: {
+      ...state,
+      armor: nextArmor,
+      armorPlates: state.armorPlates - 1,
+    },
+    applied: true,
+    amount,
+  };
+}
+
+export interface BackpackSummary {
+  ammo556: number;
+  ammo9mm: number;
+  ammo762: number;
+  ammo300: number;
+  medkits: number;
+  smokeGrenades: number;
+  armorPlates: number;
+  usedWeight: number;
+  maxWeight: number;
+  capacityPercent: number;
+}
+
+/** Compute live backpack resource totals and capacity percentage (starts at 68% with default loadout). */
+export function getBackpackSummary(state: PlayerState): BackpackSummary {
+  let ammo556 = 0;
+  let ammo9mm = 0;
+  let ammo762 = 0;
+  let ammo300 = 0;
+
+  for (const weapon of state.weapons) {
+    if (weapon.id === 'm416') ammo556 += weapon.reserveAmmo;
+    else if (weapon.id === 'pistol') ammo9mm += weapon.reserveAmmo;
+    else if (weapon.id === 'akm') ammo762 += weapon.reserveAmmo;
+    else if (weapon.id === 'awm') ammo300 += weapon.reserveAmmo;
+  }
+
+  const usedWeight =
+    ammo556 * 0.25 +
+    ammo9mm * 0.15 +
+    ammo762 * 0.3 +
+    ammo300 * 0.5 +
+    state.medkits * 14 +
+    state.smokeGrenades * 8 +
+    state.armorPlates * 5;
+
+  const maxWeight = 100;
+  const capacityPercent = Math.min(100, Math.max(0, Math.round((usedWeight / maxWeight) * 100)));
+
+  return {
+    ammo556,
+    ammo9mm,
+    ammo762,
+    ammo300,
+    medkits: state.medkits,
+    smokeGrenades: state.smokeGrenades,
+    armorPlates: state.armorPlates,
+    usedWeight: Math.round(usedWeight * 10) / 10,
+    maxWeight,
+    capacityPercent,
   };
 }
 

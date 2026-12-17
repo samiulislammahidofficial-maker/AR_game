@@ -173,26 +173,75 @@ export const TacticalCrosshair: React.FC<TacticalCrosshairProps> = ({
         />
       )}
 
-      {/* Confirmed Person Mask Hit-Marker "X" */}
+      {/* Confirmed Person Mask Hit-Marker "X" + Glowing Red Radial Burst */}
       {hitMarkerId > 0 && (
-        <div
-          key={`hit-${hitMarkerId}`}
-          data-testid="hit-marker"
-          className="fixed left-1/2 top-1/2 animate-hitmarker"
-        >
-          <svg width="56" height="56" viewBox="0 0 56 56">
-            <g
-              stroke={hitIsElimination ? '#F59E0B' : '#EF4444'}
-              strokeWidth={hitIsElimination ? '3.5' : '2.8'}
-              strokeLinecap="round"
+        <>
+          {/* Glowing Red Radial Bloom */}
+          <div
+            key={`hit-burst-${hitMarkerId}`}
+            data-testid="hit-radial-burst"
+            aria-hidden="true"
+            className="fixed left-1/2 top-1/2 w-40 h-40 rounded-full animate-hitmarker-burst"
+            style={{
+              background: hitIsElimination
+                ? 'radial-gradient(circle, rgba(254,240,138,0.96) 0%, rgba(239,68,68,0.88) 32%, rgba(220,38,38,0.46) 58%, rgba(220,38,38,0) 78%)'
+                : 'radial-gradient(circle, rgba(254,202,202,0.95) 0%, rgba(239,68,68,0.86) 32%, rgba(220,38,38,0.44) 58%, rgba(220,38,38,0) 78%)',
+            }}
+          />
+
+          {/* Expanding Red Shockwave Ring */}
+          <div
+            key={`hit-ring-${hitMarkerId}`}
+            aria-hidden="true"
+            className="fixed left-1/2 top-1/2 w-20 h-20 rounded-full border-2 border-red-400 animate-hitmarker-ring"
+            style={{
+              boxShadow: hitIsElimination
+                ? '0 0 26px rgba(245, 158, 11, 0.9), inset 0 0 14px rgba(239, 68, 68, 0.85)'
+                : '0 0 24px rgba(239, 68, 68, 0.95), inset 0 0 14px rgba(248, 113, 113, 0.85)',
+            }}
+          />
+
+          {/* Crisp Glowing "X" + Radial Burst Rays */}
+          <div
+            key={`hit-${hitMarkerId}`}
+            data-testid="hit-marker"
+            className="fixed left-1/2 top-1/2 animate-hitmarker"
+          >
+            <svg
+              width="84"
+              height="84"
+              viewBox="0 0 84 84"
+              style={{
+                filter: hitIsElimination
+                  ? 'drop-shadow(0 0 8px rgba(245, 158, 11, 0.98)) drop-shadow(0 0 18px rgba(239, 68, 68, 0.95))'
+                  : 'drop-shadow(0 0 8px rgba(239, 68, 68, 0.98)) drop-shadow(0 0 18px rgba(220, 38, 38, 0.92))',
+              }}
             >
-              <line x1="12" y1="12" x2="22" y2="22" />
-              <line x1="44" y1="12" x2="34" y2="22" />
-              <line x1="12" y1="44" x2="22" y2="34" />
-              <line x1="44" y1="44" x2="34" y2="34" />
-            </g>
-          </svg>
-        </div>
+              {/* Outer 8-point radial burst rays */}
+              <g stroke="#FCA5A5" strokeOpacity="0.92" strokeWidth="1.8" strokeLinecap="round">
+                <line x1="42" y1="5" x2="42" y2="15" />
+                <line x1="42" y1="69" x2="42" y2="79" />
+                <line x1="5" y1="42" x2="15" y2="42" />
+                <line x1="69" y1="42" x2="79" y2="42" />
+                <line x1="12" y1="12" x2="18" y2="18" />
+                <line x1="72" y1="12" x2="66" y2="18" />
+                <line x1="12" y1="72" x2="18" y2="66" />
+                <line x1="72" y1="72" x2="66" y2="66" />
+              </g>
+              {/* Primary X hit-marker arms */}
+              <g
+                stroke={hitIsElimination ? '#FBBF24' : '#EF4444'}
+                strokeWidth={hitIsElimination ? '4' : '3.5'}
+                strokeLinecap="round"
+              >
+                <line x1="20" y1="20" x2="33" y2="33" />
+                <line x1="64" y1="20" x2="51" y2="33" />
+                <line x1="20" y1="64" x2="33" y2="51" />
+                <line x1="64" y1="64" x2="51" y2="51" />
+              </g>
+            </svg>
+          </div>
+        </>
       )}
 
       {/* Brief "COVER HIT" Spark Effect when crosshair hits wall/sofa/cover instead of person mask */}

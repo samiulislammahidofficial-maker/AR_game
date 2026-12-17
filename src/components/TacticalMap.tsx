@@ -1,7 +1,15 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { Maximize2, X } from 'lucide-react';
-import type { BlueZoneState, Coordinates, LootItem, RemotePlayer } from '../types/game';
+import { isEnemyPingVisible } from '../game/teamBattle';
+import type {
+  BlueZoneState,
+  Coordinates,
+  LootItem,
+  MatchMode,
+  RemotePlayer,
+  TeamId,
+} from '../types/game';
 
 interface TacticalMapProps {
   playerCoords: Coordinates;
@@ -10,6 +18,8 @@ interface TacticalMapProps {
   loot: LootItem[];
   remotePlayers: RemotePlayer[];
   selfUid: string | null;
+  matchMode?: MatchMode;
+  selfTeam?: TeamId;
   expanded: boolean;
   onToggleExpand: () => void;
 }
@@ -28,6 +38,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   loot,
   remotePlayers,
   selfUid,
+  matchMode = 'ffa',
+  selfTeam = 'none',
   expanded,
   onToggleExpand,
 }) => {
@@ -37,6 +49,14 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   const playerMarkerRef = useRef<L.Marker | null>(null);
   const lootLayerRef = useRef<L.LayerGroup | null>(null);
   const opponentsLayerRef = useRef<L.LayerGroup | null>(null);
+
+  // Periodic 500ms clock tick so 3-second enemy gunshot pings automatically expire cleanly
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (matchMode !== '2v2') return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [matchMode]);
 
   // Initialize Leaflet map once
   useEffect(() => {
@@ -181,7 +201,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     }
   }, [loot, expanded]);
 
-  // Update synced multiplayer opponent positions
+  // Update teammate (glowing Cyan/Blue arrow) & enemy positions (hidden in 2v2 unless 3-second shot ping!)
   useEffect(() => {
     const group = opponentsLayerRef.current;
     if (!group) return;
@@ -189,17 +209,66 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
     for (const op of remotePlayers) {
       if (op.uid === selfUid || !op.isAlive) continue;
-      L.circleMarker([op.lat, op.lng], {
-        radius: expanded ? 7 : 5,
-        color: '#FFFFFF',
-        weight: 1.5,
-        fillColor: '#EF4444',
-        fillOpacity: 0.95,
-      })
-        .bindTooltip(`${op.name} (${Math.round(op.hp)} HP)`, { direction: 'top', offset: [0, -6] })
-        .addTo(group);
+
+      const isTeammate = matchMode === '2v2' && selfTeam !== 'none' && op.team === selfTeam;
+
+      if (isTeammate) {
+        // Always show teammate's live GPS location as a glowing Cyan/Blue marker with directional arrow
+        const ringColor = op.knockedDown ? '#EF4444' : '#22D3EE';
+        const arrowFill = op.knockedDown ? '#FCA5A5' : '#38BDF8';
+        const teammateIcon = L.divIcon({
+          className: '',
+          iconSize: [24, 24],
+          iconAnchor: [12, 12],
+          html: `<div style="position:relative;width:24px;height:24px;display:flex;align-items:center;justify-content:center;">
+            <div style="position:absolute;inset:1px;border-radius:9999px;background:rgba(34,211,238,0.22);border:1.5px solid ${ringColor};box-shadow:0 0 10px ${ringColor};"></div>
+            <div style="transform:rotate(${Math.round(op.heading)}deg);display:flex;align-items:center;justify-content:center;">
+              <svg width="14" height="14" viewBox="0 0 24 24">
+                <polygon points="12,2 20,21 12,16 4,21" fill="${arrowFill}" stroke="#082F49" stroke-width="2" />
+              </svg>
+            </div>
+          </div>`,
+        });
+
+        L.marker([op.lat, op.lng], { icon: teammateIcon })
+          .bindTooltip(
+            op.knockedDown ? `${op.name} (KNOCKED DOWN!)` : `${op.name} (${Math.round(op.hp)} HP)`,
+            { direction: 'top', offset: [0, -10] },
+          )
+          .addTo(group);
+        continue;
+      }
+
+      // Enemy in 2v2: hidden unless they fired a shot within the last 3 seconds!
+      if (matchMode === '2v2') {
+        if (!isEnemyPingVisible(op.lastShotAt, nowMs)) {
+          continue;
+        }
+        const pingIcon = L.divIcon({
+          className: '',
+          iconSize: [20, 20],
+          iconAnchor: [10, 10],
+          html: `<div style="width:20px;height:20px;border-radius:9999px;background:rgba(239,68,68,0.32);border:2px solid #EF4444;box-shadow:0 0 12px #EF4444;display:flex;align-items:center;justify-content:center;">
+            <div style="width:7px;height:7px;border-radius:9999px;background:#FEF2F2;"></div>
+          </div>`,
+        });
+        L.marker([op.lat, op.lng], { icon: pingIcon })
+          .bindTooltip(`${op.name} (Fired!)`, { direction: 'top', offset: [0, -8] })
+          .addTo(group);
+      } else {
+        // Classic FFA opponent dot
+        L.circleMarker([op.lat, op.lng], {
+          radius: expanded ? 7 : 5,
+          color: '#FFFFFF',
+          weight: 1.5,
+          fillColor: '#EF4444',
+          fillOpacity: 0.95,
+        })
+          .bindTooltip(`${op.name} (${Math.round(op.hp)} HP)`, { direction: 'top', offset: [0, -6] })
+          .addTo(group);
+      }
     }
-  }, [remotePlayers, selfUid, expanded]);
+  }, [remotePlayers, selfUid, matchMode, selfTeam, expanded, nowMs]);
 
   const activeLootCount = loot.filter((l) => !l.collected).length;
 
@@ -217,7 +286,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         <div className="flex items-center justify-between mb-3 pb-2 border-b border-white/15">
           <div>
             <h2 className="font-display text-xl font-bold tracking-wide text-white uppercase">
-              Tactical GPS Map
+              {matchMode === '2v2' ? '2v2 Tactical GPS Map' : 'Tactical GPS Map'}
             </h2>
             <p className="font-mono-num text-xs text-slate-300">
               Safe Zone {Math.round(zone.radiusMeters)}m · {activeLootCount} Loot Drops ·{' '}
@@ -268,6 +337,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-400" />
             You
           </span>
+          {matchMode === '2v2' && (
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400" />
+              Teammate (Always Visible)
+            </span>
+          )}
           <span className="flex items-center gap-1.5">
             <span className="inline-block w-2.5 h-2.5 rounded-full bg-sky-400" />
             Safe Blue Zone ({Math.round(zone.radiusMeters)}m)
@@ -278,7 +353,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           </span>
           <span className="flex items-center gap-1.5">
             <span className="inline-block w-2.5 h-2.5 rounded-full bg-red-500" />
-            Opponents
+            {matchMode === '2v2' ? 'Enemy Gunshot Ping (3s)' : 'Opponents'}
           </span>
         </div>
       )}

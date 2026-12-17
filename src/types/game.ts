@@ -4,6 +4,10 @@ export type LootCategory = 'weapon' | 'armor' | 'medkit' | 'ammo';
 
 export type LootRarity = 'common' | 'rare' | 'epic' | 'legendary';
 
+export type MatchMode = 'ffa' | '2v2';
+
+export type TeamId = 'none' | 'alpha' | 'bravo';
+
 export interface Coordinates {
   lat: number;
   lng: number;
@@ -97,6 +101,7 @@ export interface MatchStats {
   lootCollected: number;
   survivalSeconds: number;
   causeOfEnd: string;
+  winnerTeam?: TeamId;
 }
 
 export interface PersonalBest {
@@ -112,6 +117,8 @@ export interface PlayerState {
   armor: number;
   maxArmor: number;
   medkits: number;
+  smokeGrenades: number;
+  armorPlates: number;
   weapons: WeaponInstance[];
   activeWeaponIndex: number;
   aliveCount: number;
@@ -130,6 +137,8 @@ export type RoomStatus = 'lobby' | 'playing' | 'finished';
 export interface MultiplayerRoom {
   code: string;
   hostId: string;
+  mode: MatchMode;
+  fillWithBots: boolean;
   status: RoomStatus;
   zoneCenterLat: number;
   zoneCenterLng: number;
@@ -138,6 +147,7 @@ export interface MultiplayerRoom {
   secondsUntilNextShrink: number;
   winnerId: string;
   winnerName: string;
+  winnerTeam: TeamId;
   playerCount: number;
 }
 
@@ -145,6 +155,9 @@ export interface RemotePlayer {
   uid: string;
   name: string;
   isHost: boolean;
+  isBot: boolean;
+  team: TeamId;
+  ready: boolean;
   lat: number;
   lng: number;
   heading: number;
@@ -152,7 +165,11 @@ export interface RemotePlayer {
   armor: number;
   weapon: WeaponId;
   isAlive: boolean;
+  knockedDown: boolean;
+  bleedOutEndsAt: number;
+  lastShotAt: number;
   eliminations: number;
+  damageDealt: number;
 }
 
 export type AiModelStatus = 'idle' | 'loading' | 'ready' | 'error';

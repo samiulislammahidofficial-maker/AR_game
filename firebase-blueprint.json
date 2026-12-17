@@ -2,7 +2,7 @@
   "entities": {
     "Room": {
       "title": "Room",
-      "description": "A real-time AR Battle Royale multiplayer room identified by a 4-character Room Code.",
+      "description": "A real-time AR Battle Royale multiplayer room (FFA or 2v2 Team Battle) identified by a 4-character Room Code.",
       "type": "object",
       "properties": {
         "code": {
@@ -16,6 +16,15 @@
           "type": "string",
           "maxLength": 128,
           "description": "Firebase Auth UID of the match host."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["ffa", "2v2"],
+          "description": "Match mode: Free-For-All or 2v2 Team Battle (Team Alpha vs Team Bravo)."
+        },
+        "fillWithBots": {
+          "type": "boolean",
+          "description": "Whether the Host fills empty 2v2 team slots with bots for solo/small-group testing."
         },
         "status": {
           "type": "string",
@@ -45,12 +54,17 @@
         "winnerId": {
           "type": "string",
           "maxLength": 128,
-          "description": "UID of the last surviving player when finished."
+          "description": "UID of the last surviving player or winning team tag when finished."
         },
         "winnerName": {
           "type": "string",
           "maxLength": 24,
-          "description": "Display name of the winner."
+          "description": "Display name of the winner or winning team."
+        },
+        "winnerTeam": {
+          "type": "string",
+          "enum": ["none", "alpha", "bravo"],
+          "description": "Winning team in 2v2 mode, or none."
         },
         "playerCount": {
           "type": "number",
@@ -70,6 +84,8 @@
       "required": [
         "code",
         "hostId",
+        "mode",
+        "fillWithBots",
         "status",
         "zoneCenterLat",
         "zoneCenterLng",
@@ -78,6 +94,7 @@
         "secondsUntilNextShrink",
         "winnerId",
         "winnerName",
+        "winnerTeam",
         "playerCount",
         "createdAt",
         "updatedAt"
@@ -85,13 +102,13 @@
     },
     "RoomPlayer": {
       "title": "RoomPlayer",
-      "description": "Live GPS, compass, vitals, and weapon state for a player inside a room.",
+      "description": "Live GPS, compass, team, vitals, knockdown/revive, shot ping, and weapon state for a player inside a room.",
       "type": "object",
       "properties": {
         "uid": {
           "type": "string",
           "maxLength": 128,
-          "description": "Firebase Auth UID of the player."
+          "description": "Firebase Auth UID of the player or bot-* identifier."
         },
         "name": {
           "type": "string",
@@ -102,6 +119,19 @@
         "isHost": {
           "type": "boolean",
           "description": "Whether this player created the room."
+        },
+        "isBot": {
+          "type": "boolean",
+          "description": "Whether this slot is controlled by Host bot AI."
+        },
+        "team": {
+          "type": "string",
+          "enum": ["none", "alpha", "bravo"],
+          "description": "Assigned 2v2 team (alpha, bravo) or none for FFA."
+        },
+        "ready": {
+          "type": "boolean",
+          "description": "Ready status toggle in the 2v2 pre-match lobby."
         },
         "lat": {
           "type": "number",
@@ -130,11 +160,27 @@
         },
         "isAlive": {
           "type": "boolean",
-          "description": "True while hp > 0."
+          "description": "True while active or knocked down before bleed-out."
+        },
+        "knockedDown": {
+          "type": "boolean",
+          "description": "True when HP hit 0 while teammate is still standing (30s bleed-out)."
+        },
+        "bleedOutEndsAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when knockdown bleed-out expires, or 0."
+        },
+        "lastShotAt": {
+          "type": "number",
+          "description": "Epoch milliseconds of the last fired gunshot for 3-second mini-map enemy pings."
         },
         "eliminations": {
           "type": "number",
           "description": "Confirmed eliminations in this match."
+        },
+        "damageDealt": {
+          "type": "number",
+          "description": "Total damage dealt in this match for the 2v2 scoreboard."
         },
         "joinedAt": {
           "type": "string",
@@ -151,6 +197,9 @@
         "uid",
         "name",
         "isHost",
+        "isBot",
+        "team",
+        "ready",
         "lat",
         "lng",
         "heading",
@@ -158,7 +207,11 @@
         "armor",
         "weapon",
         "isAlive",
+        "knockedDown",
+        "bleedOutEndsAt",
+        "lastShotAt",
         "eliminations",
+        "damageDealt",
         "joinedAt",
         "updatedAt"
       ]
@@ -250,7 +303,7 @@
     },
     "KillFeedEvent": {
       "title": "KillFeedEvent",
-      "description": "Broadcast combat, elimination, loot, or zone event in a room's live feed.",
+      "description": "Broadcast combat, knockdown, revive, elimination, loot, or zone event in a room's live feed.",
       "type": "object",
       "properties": {
         "text": {
@@ -291,11 +344,11 @@
   "firestore": {
     "/rooms/{roomId}": {
       "schema": { "$ref": "#/entities/Room" },
-      "description": "Multiplayer match rooms keyed by 4-character Room Code."
+      "description": "Multiplayer match rooms (FFA & 2v2 Team Battle) keyed by 4-character Room Code."
     },
     "/rooms/{roomId}/players/{playerId}": {
       "schema": { "$ref": "#/entities/RoomPlayer" },
-      "description": "Players participating in a room with live GPS, heading, vitals, and weapon state."
+      "description": "Players & bots participating in a room with team assignment, live GPS, vitals, knockdown/revive, and shot ping."
     },
     "/rooms/{roomId}/loot/{lootId}": {
       "schema": { "$ref": "#/entities/RoomLoot" },
