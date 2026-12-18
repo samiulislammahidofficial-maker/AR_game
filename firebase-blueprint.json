@@ -31,6 +31,10 @@
           "enum": ["lobby", "playing", "finished"],
           "description": "Lifecycle phase of the multiplayer match."
         },
+        "matchStartTimestamp": {
+          "type": "number",
+          "description": "Synced epoch milliseconds when the 20-second Take Cover preparation phase ends and combat unlocks, or 0 in lobby."
+        },
         "zoneCenterLat": {
           "type": "number",
           "description": "Latitude of the synced Blue Zone center."
@@ -87,6 +91,7 @@
         "mode",
         "fillWithBots",
         "status",
+        "matchStartTimestamp",
         "zoneCenterLat",
         "zoneCenterLng",
         "zoneRadius",

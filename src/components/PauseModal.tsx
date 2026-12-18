@@ -1,5 +1,5 @@
 import React from 'react';
-import { Eye, Home, Play, RotateCcw, Sliders, Volume2, VolumeX } from 'lucide-react';
+import { Eye, Home, MessageSquareQuote, Play, RotateCcw, Sliders, Volume2, VolumeX } from 'lucide-react';
 
 interface PauseModalProps {
   simulatorMode: boolean;
@@ -8,6 +8,8 @@ interface PauseModalProps {
   onToggleDebugBoxes: () => void;
   muted: boolean;
   onToggleMute: () => void;
+  deshiVoiceEnabled: boolean;
+  onToggleDeshiVoice: () => void;
   isMultiplayer: boolean;
   roomCode: string | null;
   onResume: () => void;
@@ -22,6 +24,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onToggleDebugBoxes,
   muted,
   onToggleMute,
+  deshiVoiceEnabled,
+  onToggleDeshiVoice,
   isMultiplayer,
   roomCode,
   onResume,
@@ -38,7 +42,10 @@ export const PauseModal: React.FC<PauseModalProps> = ({
       <div className="max-w-md w-full bg-[#12161B] border border-white/15 rounded-md p-6 space-y-5">
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
           <div>
-            <h2 className="font-display text-3xl font-extrabold uppercase tracking-wide text-white">
+            <p className="font-display text-[11px] font-extrabold uppercase tracking-[0.2em] text-amber-400">
+              MAAR SHALARE · <span className="font-bangla tracking-normal">মার শালারে</span>
+            </p>
+            <h2 className="font-display text-3xl font-extrabold uppercase tracking-wide text-white leading-tight">
               Tactical Settings
             </h2>
             <p className="text-xs text-slate-400 font-mono-num">
@@ -114,7 +121,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                 <span>Synthesized Combat Audio</span>
               </div>
               <div className="text-xs text-slate-400">
-                Gunshots, hit-markers, reloads, and zone pulse
+                Gunshots, punchy firing beat, reloads, and zone pulse
               </div>
             </div>
             <button
@@ -130,6 +137,35 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               <span
                 className={`block w-5 h-5 rounded-full bg-white transition-transform ${
                   !muted ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 py-1 border-t border-white/10 pt-3">
+            <div>
+              <div className="text-sm font-semibold text-white flex items-center gap-1.5">
+                <MessageSquareQuote className="w-4 h-4 text-amber-400" />
+                <span>Deshi Voice Lines</span>
+              </div>
+              <div className="text-xs text-slate-400">
+                Bangladeshi female combat callouts (<span className="font-bangla text-amber-300/90">মার শালারে!</span>)
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              data-testid="deshi-voice-toggle"
+              aria-checked={deshiVoiceEnabled}
+              aria-label="Toggle Deshi Voice Lines"
+              onClick={onToggleDeshiVoice}
+              className={`relative shrink-0 w-12 h-7 rounded-full transition-colors cursor-pointer ${
+                deshiVoiceEnabled ? 'bg-amber-500' : 'bg-slate-700'
+              }`}
+            >
+              <span
+                className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                  deshiVoiceEnabled ? 'translate-x-6' : 'translate-x-1'
                 }`}
               />
             </button>

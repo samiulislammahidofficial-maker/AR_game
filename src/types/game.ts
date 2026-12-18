@@ -140,6 +140,7 @@ export interface MultiplayerRoom {
   mode: MatchMode;
   fillWithBots: boolean;
   status: RoomStatus;
+  matchStartTimestamp: number;
   zoneCenterLat: number;
   zoneCenterLng: number;
   zoneRadius: number;

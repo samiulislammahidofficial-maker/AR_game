@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { tacticalAudio } from '../game/audio';
 import {
   buildAllWeaponRigs,
@@ -208,25 +209,32 @@ export const FirstPersonWeaponCanvas: React.FC<FirstPersonWeaponCanvasProps> = (
       12,
     );
     camera.position.set(0, 0, 0);
+    // Add camera to scene so camera-attached 3-point rig illuminates the first-person weapon accurately
+    scene.add(camera);
 
-    // Three-point warm/cool tactical rig lighting
-    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 1.35);
+    // Camera-attached 3-point tactical lighting setup (soft overhead key, cool silhouette rim, subtle fill)
+    const keyLight = new THREE.DirectionalLight(0xfff5e4, 2.4);
+    keyLight.position.set(0.85, 2.2, 1.45);
+    camera.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 1.35);
+    rimLight.position.set(-1.95, 1.15, -1.65);
+    camera.add(rimLight);
+
+    const fillLight = new THREE.DirectionalLight(0xcbd5e1, 0.72);
+    fillLight.position.set(-0.9, -0.85, 1.8);
+    camera.add(fillLight);
+
+    // Subtle ambient hemisphere lift so matte polymer crevices remain legible outdoors
+    const hemiLight = new THREE.HemisphereLight(0xe2e8f0, 0x111827, 0.65);
     scene.add(hemiLight);
-
-    const keyLight = new THREE.DirectionalLight(0xfff4e0, 2.2);
-    keyLight.position.set(1.6, 2.4, 1.8);
-    scene.add(keyLight);
-
-    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.95);
-    rimLight.position.set(-2.0, 1.1, -1.2);
-    scene.add(rimLight);
 
     // Dynamic muzzle flash PointLight that briefly illuminates gun metal on fire
     const muzzleLight = new THREE.PointLight(0xffb347, 0, 2.6, 1.8);
     scene.add(muzzleLight);
 
     const maxAniso = isSoftwareGl ? 1 : Math.min(4, renderer.capabilities.getMaxAnisotropy());
-    const mats = createWeaponMaterialLibrary(maxAniso);
+    const mats = createWeaponMaterialLibrary(maxAniso, isSoftwareGl);
     const rigs = buildAllWeaponRigs(mats);
 
     const viewmodelAnchor = new THREE.Group();
@@ -240,6 +248,59 @@ export const FirstPersonWeaponCanvas: React.FC<FirstPersonWeaponCanvasProps> = (
       rig.root.visible = id === displayedWeaponId;
       viewmodelAnchor.add(rig.root);
     });
+
+    // Optional .glb custom weapon model support (/models/m416.glb & /models/pistol.glb)
+    // Checks quietly via HEAD + Content-Type so missing files never produce console errors or break procedural fallbacks.
+    let disposed = false;
+    const gltfLoader = new GLTFLoader();
+    const optionalGlbTargets: ReadonlyArray<{ id: 'm416' | 'pistol'; url: string; targetLength: number }> = [
+      { id: 'm416', url: '/models/m416.glb', targetLength: 0.78 },
+      { id: 'pistol', url: '/models/pistol.glb', targetLength: 0.28 },
+    ];
+
+    void (async () => {
+      for (const spec of optionalGlbTargets) {
+        if (disposed) return;
+        try {
+          const probe = await fetch(spec.url, { method: 'HEAD' });
+          const ctype = (probe.headers.get('content-type') || '').toLowerCase();
+          if (!probe.ok || ctype.includes('text/html') || ctype.includes('text/plain')) {
+            continue;
+          }
+          const gltf = await gltfLoader.loadAsync(spec.url);
+          if (disposed) return;
+
+          const model = gltf.scene;
+          const box = new THREE.Box3().setFromObject(model);
+          const size = new THREE.Vector3();
+          const center = new THREE.Vector3();
+          box.getSize(size);
+          box.getCenter(center);
+          const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+          const scaleFactor = spec.targetLength / maxDim;
+          model.scale.setScalar(scaleFactor);
+          model.position.sub(center.multiplyScalar(scaleFactor));
+
+          model.traverse((obj) => {
+            if (obj instanceof THREE.Mesh && obj.material) {
+              const matList = Array.isArray(obj.material) ? obj.material : [obj.material];
+              for (const m of matList) {
+                if ('envMapIntensity' in m) {
+                  (m as THREE.MeshStandardMaterial).envMapIntensity = 1.25;
+                }
+              }
+            }
+          });
+
+          const targetRig = rigs[spec.id];
+          targetRig.customGlbSlot.add(model);
+          targetRig.customGlbSlot.visible = true;
+          targetRig.proceduralRoot.visible = false;
+        } catch {
+          // Silently fall back to upgraded procedural PBR weapon model
+        }
+      }
+    })();
 
     // 3D Muzzle Flash Star attached dynamically to barrel tip
     const muzzleFlash = createMuzzleFlashGroup();
@@ -311,7 +372,6 @@ export const FirstPersonWeaponCanvas: React.FC<FirstPersonWeaponCanvasProps> = (
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
     resizeObserver?.observe(container);
 
-    let disposed = false;
     let contextLost = false;
     const handleContextLost = (e: Event) => {
       e.preventDefault();

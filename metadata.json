@@ -1,6 +1,6 @@
 {
-  "name": "DROPZONE AR",
-  "description": "Mobile-first real-life AR Battle Royale web game with TensorFlow.js human hit detection, GPS shrinking Blue Zone mini-map, compass-projected AR loot, and indoor Simulator Mode.",
+  "name": "MAAR SHALARE — Real-Life AR Battle Royale",
+  "description": "MAAR SHALARE (মার শালারে) — Mobile-first real-life AR Battle Royale with MediaPipe person-mask hit detection, realistic Three.js 3D weapons, 2v2 Team Battle, GPS Blue Zone, and Deshi female voice callouts.",
   "requestFramePermissions": [
     "camera",
     "geolocation"

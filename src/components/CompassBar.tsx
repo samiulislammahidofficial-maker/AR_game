@@ -10,6 +10,7 @@ interface CompassBarProps {
   zonePhase: number;
   isOutsideZone: boolean;
   distanceFromZoneEdge: number;
+  prepPaused?: boolean;
   teamScoreboard?: {
     alphaAlive: number;
     bravoAlive: number;
@@ -59,6 +60,7 @@ export const CompassBar: React.FC<CompassBarProps> = ({
   zonePhase,
   isOutsideZone,
   distanceFromZoneEdge,
+  prepPaused = false,
   teamScoreboard = null,
 }) => {
   const normalized = normalizeAngleDegrees(headingDeg);
@@ -157,21 +159,33 @@ export const CompassBar: React.FC<CompassBarProps> = ({
 
         <div
           className={`flex items-baseline gap-1 whitespace-nowrap ${
-            isOutsideZone ? 'text-sky-300' : 'text-sky-400'
+            prepPaused ? 'text-amber-300' : isOutsideZone ? 'text-sky-300' : 'text-sky-400'
           }`}
-          aria-label={`Zone phase ${zonePhase}, radius ${Math.round(zoneRadiusMeters)} meters, next shrink in ${Math.ceil(zoneSecondsLeft)} seconds`}
+          aria-label={
+            prepPaused
+              ? 'Blue zone paused during preparation phase'
+              : `Zone phase ${zonePhase}, radius ${Math.round(zoneRadiusMeters)} meters, next shrink in ${Math.ceil(zoneSecondsLeft)} seconds`
+          }
         >
-          <span className="text-[10px] uppercase font-semibold tracking-wider text-sky-300/80">
-            Z{zonePhase}
+          <span
+            className={`text-[10px] uppercase font-semibold tracking-wider ${
+              prepPaused ? 'text-amber-300/90' : 'text-sky-300/80'
+            }`}
+          >
+            {prepPaused ? 'PREP' : `Z${zonePhase}`}
           </span>
-          <span className="font-mono-num font-bold">{formatTimer(zoneSecondsLeft)}</span>
-          <span className="hidden sm:inline font-mono-num text-[10px] text-slate-300">
-            ({Math.round(zoneRadiusMeters)}m)
+          <span className="font-mono-num font-bold">
+            {prepPaused ? 'PAUSED' : formatTimer(zoneSecondsLeft)}
           </span>
+          {!prepPaused && (
+            <span className="hidden sm:inline font-mono-num text-[10px] text-slate-300">
+              ({Math.round(zoneRadiusMeters)}m)
+            </span>
+          )}
         </div>
       </div>
 
-      {isOutsideZone && (
+      {isOutsideZone && !prepPaused && (
         <div
           role="status"
           className="mt-1 px-2.5 py-0.5 bg-sky-600/85 border border-sky-300/60 text-white text-[11px] font-bold tracking-wide uppercase rounded-sm hud-text-shadow"

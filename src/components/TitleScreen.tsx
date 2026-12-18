@@ -72,28 +72,72 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       <main className="relative z-10 min-h-full max-w-5xl mx-auto px-5 py-6 sm:py-8 flex flex-col justify-between gap-6">
         {/* Top Brand + Account Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
-          <div className="flex items-center gap-3">
-            <svg width="40" height="40" viewBox="0 0 44 44" aria-hidden="true" className="shrink-0">
-              <polygon
-                points="22,2 40,12 40,32 22,42 4,32 4,12"
-                fill="#14191F"
-                stroke="#F59E0B"
-                strokeWidth="2.2"
-              />
-              <circle cx="22" cy="22" r="9" fill="none" stroke="#F8FAFC" strokeWidth="1.8" />
-              <line x1="22" y1="8" x2="22" y2="15" stroke="#F59E0B" strokeWidth="2" />
-              <line x1="22" y1="29" x2="22" y2="36" stroke="#F59E0B" strokeWidth="2" />
-              <line x1="8" y1="22" x2="15" y2="22" stroke="#F59E0B" strokeWidth="2" />
-              <line x1="29" y1="22" x2="36" y2="22" stroke="#F59E0B" strokeWidth="2" />
-              <circle cx="22" cy="22" r="2.4" fill="#EF4444" />
-            </svg>
-            <div>
-              <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-wider uppercase leading-none text-white">
-                DROPZONE AR
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-amber-500/20 pb-4">
+          <div className="relative flex items-center gap-3.5">
+            {/* Subtle Crosshair + Bullet-Hole Tactical Emblem Behind Logo */}
+            <div className="relative shrink-0">
+              <svg width="52" height="52" viewBox="0 0 56 56" aria-hidden="true" className="shrink-0">
+                <defs>
+                  <radialGradient id="msGlow" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.45" />
+                    <stop offset="100%" stopColor="#F59E0B" stopOpacity="0" />
+                  </radialGradient>
+                </defs>
+                <circle cx="28" cy="28" r="26" fill="url(#msGlow)" />
+                <polygon
+                  points="28,3 50,15 50,41 28,53 6,41 6,15"
+                  fill="#12161B"
+                  stroke="#F59E0B"
+                  strokeWidth="2.2"
+                />
+                {/* Crosshair Ring */}
+                <circle cx="28" cy="28" r="12" fill="none" stroke="#F8FAFC" strokeOpacity="0.85" strokeWidth="1.6" strokeDasharray="5 3" />
+                <line x1="28" y1="7" x2="28" y2="17" stroke="#F59E0B" strokeWidth="2.2" />
+                <line x1="28" y1="39" x2="28" y2="49" stroke="#F59E0B" strokeWidth="2.2" />
+                <line x1="7" y1="28" x2="17" y2="28" stroke="#F59E0B" strokeWidth="2.2" />
+                <line x1="39" y1="28" x2="49" y2="28" stroke="#F59E0B" strokeWidth="2.2" />
+                {/* Bullet-hole impact fractures at center */}
+                <circle cx="28" cy="28" r="4.2" fill="#0B0D0F" stroke="#EF4444" strokeWidth="1.8" />
+                <path d="M28 23.5 L29.5 19.5 M32 26 L36 24 M31.5 30.5 L35.5 33 M24 29.5 L20 32 M25 25 L21 22" stroke="#FBBF24" strokeWidth="1.2" strokeLinecap="round" />
+              </svg>
+            </div>
+
+            <div className="relative">
+              {/* Subtle distressed crosshair & bullet-hole accent watermark behind title */}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 260 54"
+                className="pointer-events-none absolute -inset-x-2 -top-2 h-14 w-[280px] opacity-25"
+              >
+                <circle cx="195" cy="26" r="19" fill="none" stroke="#F59E0B" strokeWidth="1.4" strokeDasharray="4 4" />
+                <line x1="195" y1="2" x2="195" y2="50" stroke="#F59E0B" strokeWidth="1" />
+                <line x1="170" y1="26" x2="220" y2="26" stroke="#F59E0B" strokeWidth="1" />
+                <circle cx="228" cy="14" r="3.2" fill="#0B0D0F" stroke="#EF4444" strokeWidth="1.4" />
+                <circle cx="164" cy="38" r="2.3" fill="#0B0D0F" stroke="#F59E0B" strokeWidth="1.2" />
+              </svg>
+
+              <h1
+                data-testid="brand-title"
+                className="relative font-display text-4xl sm:text-5xl font-extrabold tracking-[0.12em] uppercase leading-none select-none"
+                style={{
+                  textShadow:
+                    '0 0 22px rgba(245, 158, 11, 0.42), 0 2px 0 rgba(0, 0, 0, 0.95)',
+                }}
+              >
+                <span className="text-amber-400">MAAR</span>{' '}
+                <span className="text-white">SHALARE</span>
               </h1>
-              <p className="text-xs text-slate-400 mt-1">
-                Real-Life AR Battle Royale · 3D First-Person Weapons · 2v2 Team Battle
+              <p
+                data-testid="brand-tagline"
+                className="relative flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-sm font-semibold tracking-wider text-slate-300 mt-1"
+              >
+                <span className="font-bangla text-amber-300 font-bold tracking-normal">
+                  মার শালারে
+                </span>
+                <span className="text-amber-500/70">•</span>
+                <span className="font-display tracking-[0.18em] uppercase text-slate-200">
+                  REAL-LIFE AR BATTLE ROYALE
+                </span>
               </p>
             </div>
           </div>
@@ -295,9 +339,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
               <p className="text-xs text-slate-400">
                 {aiStatus === 'ready'
-                  ? 'Pixel-accurate person mask (center + 5×5 check) active on rear camera.'
+                  ? 'MAAR SHALARE pixel-accurate person mask (center + 5×5 check) active on rear camera.'
                   : aiStatus === 'loading'
-                    ? 'Loading MediaPipe selfie_segmenter vision model...'
+                    ? 'MAAR SHALARE initializing MediaPipe selfie_segmenter vision model...'
                     : aiError || 'Using compass & simulator target mask.'}
               </p>
             </div>

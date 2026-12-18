@@ -108,6 +108,14 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           >
             {teamWinTitle}
           </h2>
+          {isVictory && (
+            <p
+              data-testid="bangla-victory-callout"
+              className="font-bangla text-base sm:text-lg font-bold text-amber-300 tracking-wide"
+            >
+              জিতে গেছি! বিরিয়ানি খাওয়া!
+            </p>
+          )}
           <p className="text-sm text-slate-300">
             {is2v2
               ? stats.causeOfEnd
@@ -258,6 +266,19 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               </button>
             </>
           )}
+        </div>
+
+        {/* Shareable Screenshot Tactical Watermark */}
+        <div
+          data-testid="gameover-watermark"
+          className="pt-3 border-t border-white/10 flex items-center justify-between text-[11px]"
+        >
+          <span className="font-display font-extrabold tracking-[0.2em] uppercase text-amber-400/90">
+            MAAR SHALARE
+          </span>
+          <span className="font-bangla font-bold text-slate-300">
+            মার শালারে • AR BATTLE ROYALE
+          </span>
         </div>
       </div>
     </div>

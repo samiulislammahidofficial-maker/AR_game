@@ -167,13 +167,20 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-mono-num text-amber-400 uppercase tracking-widest">
-              {room.mode === '2v2'
-                ? isLocalBotRoom
-                  ? '2v2 Team Battle · Solo Bot Test Lobby'
-                  : '2v2 Team Battle Staging Lobby'
-                : 'Multiplayer Staging Lobby'}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-display text-xs font-extrabold tracking-[0.18em] uppercase text-amber-400">
+                MAAR SHALARE
+              </span>
+              <span className="font-bangla text-xs font-bold text-amber-200/90">মার শালারে</span>
+              <span className="text-slate-600">·</span>
+              <p className="text-xs font-mono-num text-slate-300 uppercase tracking-widest">
+                {room.mode === '2v2'
+                  ? isLocalBotRoom
+                    ? '2v2 Bot Test Lobby'
+                    : '2v2 Team Battle Lobby'
+                  : 'Multiplayer Lobby'}
+              </p>
+            </div>
             <h2 className="font-display text-3xl font-extrabold uppercase tracking-wide text-white mt-0.5">
               Room {room.code}
             </h2>

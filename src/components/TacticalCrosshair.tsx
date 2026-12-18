@@ -173,71 +173,93 @@ export const TacticalCrosshair: React.FC<TacticalCrosshairProps> = ({
         />
       )}
 
-      {/* Confirmed Person Mask Hit-Marker "X" + Glowing Red Radial Burst */}
+      {/* Confirmed Person Mask Hit-Marker "X" + Brighter Glowing Red Radial Shockwave Burst */}
       {hitMarkerId > 0 && (
         <>
-          {/* Glowing Red Radial Bloom */}
+          {/* Ultra-Bright Glowing Red Radial Shockwave Bloom */}
           <div
             key={`hit-burst-${hitMarkerId}`}
             data-testid="hit-radial-burst"
             aria-hidden="true"
-            className="fixed left-1/2 top-1/2 w-40 h-40 rounded-full animate-hitmarker-burst"
+            className="fixed left-1/2 top-1/2 w-52 h-52 rounded-full animate-hitmarker-burst"
             style={{
               background: hitIsElimination
-                ? 'radial-gradient(circle, rgba(254,240,138,0.96) 0%, rgba(239,68,68,0.88) 32%, rgba(220,38,38,0.46) 58%, rgba(220,38,38,0) 78%)'
-                : 'radial-gradient(circle, rgba(254,202,202,0.95) 0%, rgba(239,68,68,0.86) 32%, rgba(220,38,38,0.44) 58%, rgba(220,38,38,0) 78%)',
+                ? 'radial-gradient(circle, rgba(255,255,255,1) 0%, rgba(254,240,138,0.98) 18%, rgba(255,56,56,0.94) 38%, rgba(220,38,38,0.56) 62%, rgba(220,38,38,0) 80%)'
+                : 'radial-gradient(circle, rgba(255,255,255,0.98) 0%, rgba(254,180,180,0.96) 18%, rgba(255,40,40,0.94) 38%, rgba(220,38,38,0.56) 62%, rgba(220,38,38,0) 80%)',
+              mixBlendMode: 'screen',
             }}
           />
 
-          {/* Expanding Red Shockwave Ring */}
+          {/* Outer Expanding Glowing Crimson Shockwave Ring */}
           <div
             key={`hit-ring-${hitMarkerId}`}
+            data-testid="hit-shockwave-outer"
             aria-hidden="true"
-            className="fixed left-1/2 top-1/2 w-20 h-20 rounded-full border-2 border-red-400 animate-hitmarker-ring"
+            className="fixed left-1/2 top-1/2 w-24 h-24 rounded-full border-[3px] border-red-300 animate-hitmarker-ring"
             style={{
               boxShadow: hitIsElimination
-                ? '0 0 26px rgba(245, 158, 11, 0.9), inset 0 0 14px rgba(239, 68, 68, 0.85)'
-                : '0 0 24px rgba(239, 68, 68, 0.95), inset 0 0 14px rgba(248, 113, 113, 0.85)',
+                ? '0 0 36px rgba(251, 191, 36, 1), 0 0 18px rgba(255, 42, 42, 1), inset 0 0 18px rgba(255, 80, 80, 0.95)'
+                : '0 0 38px rgba(255, 36, 36, 1), 0 0 16px rgba(254, 150, 150, 1), inset 0 0 18px rgba(255, 64, 64, 0.95)',
             }}
           />
 
-          {/* Crisp Glowing "X" + Radial Burst Rays */}
+          {/* Secondary Staggered Inner Shockwave Ripple */}
+          <div
+            key={`hit-ring-inner-${hitMarkerId}`}
+            data-testid="hit-shockwave-inner"
+            aria-hidden="true"
+            className="fixed left-1/2 top-1/2 w-16 h-16 rounded-full border-2 border-white/95 animate-hitmarker-ring-inner"
+            style={{
+              boxShadow: hitIsElimination
+                ? '0 0 24px rgba(254, 240, 138, 0.98), 0 0 14px rgba(239, 68, 68, 0.95)'
+                : '0 0 26px rgba(255, 68, 68, 1), inset 0 0 12px rgba(255, 255, 255, 0.85)',
+            }}
+          />
+
+          {/* Crisp Blazing "X" + 12-Ray Radial Shockwave Starburst */}
           <div
             key={`hit-${hitMarkerId}`}
             data-testid="hit-marker"
             className="fixed left-1/2 top-1/2 animate-hitmarker"
           >
             <svg
-              width="84"
-              height="84"
-              viewBox="0 0 84 84"
+              width="96"
+              height="96"
+              viewBox="0 0 96 96"
               style={{
                 filter: hitIsElimination
-                  ? 'drop-shadow(0 0 8px rgba(245, 158, 11, 0.98)) drop-shadow(0 0 18px rgba(239, 68, 68, 0.95))'
-                  : 'drop-shadow(0 0 8px rgba(239, 68, 68, 0.98)) drop-shadow(0 0 18px rgba(220, 38, 38, 0.92))',
+                  ? 'drop-shadow(0 0 6px rgba(255, 255, 255, 0.98)) drop-shadow(0 0 14px rgba(251, 191, 36, 1)) drop-shadow(0 0 26px rgba(239, 68, 68, 0.98))'
+                  : 'drop-shadow(0 0 6px rgba(255, 210, 210, 0.98)) drop-shadow(0 0 14px rgba(255, 38, 38, 1)) drop-shadow(0 0 28px rgba(220, 38, 38, 0.98))',
               }}
             >
-              {/* Outer 8-point radial burst rays */}
-              <g stroke="#FCA5A5" strokeOpacity="0.92" strokeWidth="1.8" strokeLinecap="round">
-                <line x1="42" y1="5" x2="42" y2="15" />
-                <line x1="42" y1="69" x2="42" y2="79" />
-                <line x1="5" y1="42" x2="15" y2="42" />
-                <line x1="69" y1="42" x2="79" y2="42" />
-                <line x1="12" y1="12" x2="18" y2="18" />
-                <line x1="72" y1="12" x2="66" y2="18" />
-                <line x1="12" y1="72" x2="18" y2="66" />
-                <line x1="72" y1="72" x2="66" y2="66" />
+              {/* Outer 8-point bright crimson radial shockwave spikes */}
+              <g stroke="#FECACA" strokeOpacity="0.96" strokeWidth="2.2" strokeLinecap="round">
+                <line x1="48" y1="4" x2="48" y2="17" />
+                <line x1="48" y1="79" x2="48" y2="92" />
+                <line x1="4" y1="48" x2="17" y2="48" />
+                <line x1="79" y1="48" x2="92" y2="48" />
+                <line x1="13" y1="13" x2="21" y2="21" />
+                <line x1="83" y1="13" x2="75" y2="21" />
+                <line x1="13" y1="83" x2="21" y2="75" />
+                <line x1="83" y1="83" x2="75" y2="75" />
               </g>
-              {/* Primary X hit-marker arms */}
+              {/* Primary X hit-marker arms (glowing crimson/amber outer) */}
               <g
-                stroke={hitIsElimination ? '#FBBF24' : '#EF4444'}
-                strokeWidth={hitIsElimination ? '4' : '3.5'}
+                stroke={hitIsElimination ? '#FBBF24' : '#FF2E2E'}
+                strokeWidth={hitIsElimination ? '5' : '4.5'}
                 strokeLinecap="round"
               >
-                <line x1="20" y1="20" x2="33" y2="33" />
-                <line x1="64" y1="20" x2="51" y2="33" />
-                <line x1="20" y1="64" x2="33" y2="51" />
-                <line x1="64" y1="64" x2="51" y2="51" />
+                <line x1="22" y1="22" x2="37" y2="37" />
+                <line x1="74" y1="22" x2="59" y2="37" />
+                <line x1="22" y1="74" x2="37" y2="59" />
+                <line x1="74" y1="74" x2="59" y2="59" />
+              </g>
+              {/* White-hot inner core highlights on X arms */}
+              <g stroke="#FFF1F2" strokeOpacity="0.95" strokeWidth="1.6" strokeLinecap="round">
+                <line x1="24" y1="24" x2="36" y2="36" />
+                <line x1="72" y1="24" x2="60" y2="36" />
+                <line x1="24" y1="72" x2="36" y2="60" />
+                <line x1="72" y1="72" x2="60" y2="60" />
               </g>
             </svg>
           </div>

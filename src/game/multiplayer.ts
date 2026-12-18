@@ -100,6 +100,7 @@ export async function createMultiplayerRoom(
       mode,
       fillWithBots: false,
       status: 'lobby',
+      matchStartTimestamp: 0,
       zoneCenterLat: clampNum(zone.center.lat, -90, 90),
       zoneCenterLng: clampNum(zone.center.lng, -180, 180),
       zoneRadius: zone.radiusMeters,
@@ -203,6 +204,7 @@ export async function joinMultiplayerRoom(
     mode: (data.mode as MatchMode) || 'ffa',
     fillWithBots: Boolean(data.fillWithBots),
     status: data.status as MultiplayerRoom['status'],
+    matchStartTimestamp: Number(data.matchStartTimestamp ?? 0),
     zoneCenterLat: Number(data.zoneCenterLat),
     zoneCenterLng: Number(data.zoneCenterLng),
     zoneRadius: Number(data.zoneRadius),
@@ -355,11 +357,16 @@ export async function sync2v2BotsForStart(
   }
 }
 
-export async function startMultiplayerMatch(roomCode: string, zone: BlueZoneState): Promise<void> {
+export async function startMultiplayerMatch(
+  roomCode: string,
+  zone: BlueZoneState,
+  matchStartTimestamp: number,
+): Promise<void> {
   const path = `rooms/${roomCode}`;
   try {
     await updateDoc(doc(db, 'rooms', roomCode), {
       status: 'playing',
+      matchStartTimestamp: clampNum(Math.round(matchStartTimestamp), 0, 9999999999999),
       zoneCenterLat: clampNum(zone.center.lat, -90, 90),
       zoneCenterLng: clampNum(zone.center.lng, -180, 180),
       zoneRadius: clampNum(zone.radiusMeters, 0, 1000),
@@ -623,6 +630,7 @@ export async function returnRoomToLobby(
   // Transition room status finished -> lobby
   batch.update(doc(db, 'rooms', roomCode), {
     status: 'lobby',
+    matchStartTimestamp: 0,
     winnerId: '',
     winnerName: '',
     winnerTeam: 'none',
@@ -658,6 +666,7 @@ export function subscribeToRoom(
         mode: (d.mode as MatchMode) || 'ffa',
         fillWithBots: Boolean(d.fillWithBots),
         status: d.status as MultiplayerRoom['status'],
+        matchStartTimestamp: Number(d.matchStartTimestamp ?? 0),
         zoneCenterLat: Number(d.zoneCenterLat),
         zoneCenterLng: Number(d.zoneCenterLng),
         zoneRadius: Number(d.zoneRadius),

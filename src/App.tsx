@@ -49,6 +49,12 @@ import {
   updateBotPlayerState,
 } from './game/multiplayer';
 import {
+  COMBAT_LIVE_FLASH_MS,
+  createMatchStartTimestamp,
+  evaluatePrepPhase,
+  PREP_PHASE_DURATION_MS,
+} from './game/prepPhase';
+import {
   canJoinTeamSlot,
   canReviveTeammate,
   check2v2WinningTeam,
@@ -72,6 +78,7 @@ import { GameOverModal } from './components/GameOverModal';
 import { KnockdownReviveHud } from './components/KnockdownReviveHud';
 import { LobbyModal } from './components/LobbyModal';
 import { PauseModal } from './components/PauseModal';
+import { PrepPhaseBanner } from './components/PrepPhaseBanner';
 import { SimulatorBackdrop } from './components/SimulatorBackdrop';
 import { SimulatorControls } from './components/SimulatorControls';
 import { SmokeOverlay } from './components/SmokeOverlay';
@@ -79,7 +86,9 @@ import { TacticalCrosshair } from './components/TacticalCrosshair';
 import { TacticalMap } from './components/TacticalMap';
 import { TitleScreen } from './components/TitleScreen';
 import { TopLeftHud, type TeammateHudStatus } from './components/TopLeftHud';
+import { VoiceCalloutBadge } from './components/VoiceCalloutBadge';
 import { WeaponHud } from './components/WeaponHud';
+import { deshiVoice, type VoiceCalloutPayload } from './game/voiceLines';
 import type {
   BlueZoneState,
   Coordinates,
@@ -130,8 +139,20 @@ function getAutostartMode(): 'none' | 'solo' | '2v2' {
   return 'none';
 }
 
+function getPrepDurationMs(): number {
+  if (typeof window === 'undefined') return PREP_PHASE_DURATION_MS;
+  const raw = new URLSearchParams(window.location.search).get('prep');
+  if (!raw) return PREP_PHASE_DURATION_MS;
+  const parsedSec = Number(raw);
+  if (Number.isFinite(parsedSec) && parsedSec >= 1 && parsedSec <= 60) {
+    return Math.round(parsedSec * 1000);
+  }
+  return PREP_PHASE_DURATION_MS;
+}
+
 export default function App() {
   const autostartMode = useMemo(() => getAutostartMode(), []);
+  const prepDurationMs = useMemo(() => getPrepDurationMs(), []);
 
   // Auth & Lobby state
   const [user, setUser] = useState<User | null>(null);
@@ -149,6 +170,8 @@ export default function App() {
   const [simulatorMode, setSimulatorMode] = useState<boolean>(autostartMode !== 'none');
   const [showDebugBoxes, setShowDebugBoxes] = useState<boolean>(false);
   const [muted, setMuted] = useState<boolean>(false);
+  const [deshiVoiceEnabled, setDeshiVoiceEnabled] = useState<boolean>(() => deshiVoice.isEnabled());
+  const [voiceCallout, setVoiceCallout] = useState<VoiceCalloutPayload | null>(null);
   const [scoped, setScoped] = useState<boolean>(false);
   const [mapExpanded, setMapExpanded] = useState<boolean>(false);
   const [backpackOpen, setBackpackOpen] = useState<boolean>(false);
@@ -180,6 +203,7 @@ export default function App() {
           mode: '2v2',
           fillWithBots: true,
           status: 'lobby',
+          matchStartTimestamp: 0,
           zoneCenterLat: DEFAULT_SIM_COORDS.lat,
           zoneCenterLng: DEFAULT_SIM_COORDS.lng,
           zoneRadius: 60,
@@ -226,6 +250,12 @@ export default function App() {
   const [friendlyFireWarning, setFriendlyFireWarning] = useState<string | null>(null);
   const [clockNowMs, setClockNowMs] = useState<number>(() => Date.now());
 
+  // 20-Second "Take Cover / Preparation Phase" Synced Countdown State
+  const [matchStartTimestamp, setMatchStartTimestamp] = useState<number>(() =>
+    autostartMode === 'solo' ? createMatchStartTimestamp(Date.now(), prepDurationMs) : 0,
+  );
+  const [prepClockMs, setPrepClockMs] = useState<number>(() => Date.now());
+
   // 3D Weapon + Crosshair Feedback FX Counters
   const [fireSeq, setFireSeq] = useState(0);
   const [reloadSeq, setReloadSeq] = useState(0);
@@ -239,6 +269,9 @@ export default function App() {
   // Refs for timers, 3D HUD parallax transform, & throttled sync
   const hudParallaxRef = useRef<HTMLDivElement | null>(null);
   const matchStartTimeRef = useRef<number>(Date.now());
+  const lastPrepBeepSecRef = useRef<number | null>(null);
+  const combatLiveHornForTsRef = useRef<number>(0);
+  const latestPrepLockedRef = useRef<boolean>(false);
   const lastShotAtRef = useRef<number>(0);
   const reloadFallbackTimerRef = useRef<number | null>(null);
   const smokeTimerRef = useRef<number | null>(null);
@@ -246,6 +279,9 @@ export default function App() {
   const reviveIntervalRef = useRef<number | null>(null);
   const reviveStartedAtRef = useRef<number>(0);
   const lastZoneWarningSoundRef = useRef<number>(0);
+  const voiceCalloutTimerRef = useRef<number | null>(null);
+  const consecutiveHitsRef = useRef<number>(0);
+  const lastHitAtRef = useRef<number>(0);
   const lastSyncedTelemetryRef = useRef<number>(0);
   const lastHostZoneSyncRef = useRef<number>(0);
   const prevRemoteHpRef = useRef<number>(100);
@@ -263,6 +299,13 @@ export default function App() {
 
   const isFirebaseRoom = Boolean(activeRoomCode);
   const isTeamMatch2v2 = roomData?.mode === '2v2';
+  const effectiveMatchStartTs =
+    isFirebaseRoom && roomData ? roomData.matchStartTimestamp : matchStartTimestamp;
+  const prepState =
+    phase === 'playing'
+      ? evaluatePrepPhase(effectiveMatchStartTs, prepClockMs, prepDurationMs)
+      : evaluatePrepPhase(0, prepClockMs, prepDurationMs);
+  latestPrepLockedRef.current = prepState.weaponsLocked;
   const effectiveSelfUid = isFirebaseRoom ? (user?.uid ?? null) : isLocal2v2 ? LOCAL_SELF_UID : null;
   const isRoomHost = Boolean(roomData && effectiveSelfUid && roomData.hostId === effectiveSelfUid);
 
@@ -277,6 +320,17 @@ export default function App() {
     const mapped = phase === 'lobby' ? 'title' : phase;
     document.body.dataset.state = mapped;
   }, [phase]);
+
+  // Subscribe to Deshi female voice engine so every triggered Bangla callout pops a crisp floating badge
+  useEffect(() => {
+    return deshiVoice.subscribe((payload) => {
+      setVoiceCallout(payload);
+      if (voiceCalloutTimerRef.current) window.clearTimeout(voiceCalloutTimerRef.current);
+      voiceCalloutTimerRef.current = window.setTimeout(() => {
+        setVoiceCallout((curr) => (curr?.seq === payload.seq ? null : curr));
+      }, 2500);
+    });
+  }, []);
 
   // 250ms clock tick while playing 2v2 for crisp bleed-out countdown displays
   useEffect(() => {
@@ -376,6 +430,11 @@ export default function App() {
       setMapExpanded(false);
       setScoped(false);
       setRevivingProgress(0);
+      if (outcome === 'victory') {
+        deshiVoice.trigger('victory', { bypassCooldown: true });
+      } else {
+        deshiVoice.trigger('elimination');
+      }
       if (reviveIntervalRef.current) {
         window.clearInterval(reviveIntervalRef.current);
         reviveIntervalRef.current = null;
@@ -480,6 +539,7 @@ export default function App() {
 
         if (room.status === 'lobby') {
           // Host clicked "Return to Lobby" for rematch!
+          setMatchStartTimestamp(0);
           setPhase((curr) => {
             if (curr === 'gameover') {
               setPlayer(createInitialPlayerState());
@@ -492,12 +552,17 @@ export default function App() {
             return curr;
           });
         } else if (room.status === 'playing') {
+          if (room.matchStartTimestamp > 0) {
+            setMatchStartTimestamp(room.matchStartTimestamp);
+            setPrepClockMs(Date.now());
+          }
           setPhase((curr) => {
             if (curr === 'lobby') {
               setPlayer(createInitialPlayerState());
               setSelfKnockedDown(false);
               setSelfBleedOutEndsAt(0);
               prevRemoteHpRef.current = 100;
+              lastPrepBeepSecRef.current = null;
               matchStartTimeRef.current = Date.now();
               return 'playing';
             }
@@ -536,6 +601,9 @@ export default function App() {
           if (selfDoc.hp < prevRemoteHpRef.current) {
             setScreenDamageFlash(true);
             window.setTimeout(() => setScreenDamageFlash(false), 260);
+            if (selfDoc.hp > 0 && selfDoc.hp <= 35) {
+              deshiVoice.trigger('zone_low_hp');
+            }
           }
 
           // Revived by teammate! (went from knockedDown -> !knockedDown with 50 HP)
@@ -545,6 +613,9 @@ export default function App() {
             setSelfBleedOutEndsAt(0);
             setPlayer((prev) => ({ ...prev, hp: selfDoc.hp }));
           } else {
+            if (!selfKnockedDown && selfDoc.knockedDown) {
+              deshiVoice.trigger('elimination');
+            }
             setSelfKnockedDown(selfDoc.knockedDown);
             setSelfBleedOutEndsAt(selfDoc.bleedOutEndsAt);
             setPlayer((prev) => {
@@ -777,8 +848,8 @@ export default function App() {
             ? latestZoneRef.current.center
             : stepPos;
 
-        // ~35% chance per tick that a bot fires a burst -> lights up brief 3s red enemy ping on mini-map!
-        const firesShot = Math.random() < 0.35;
+        // Hold fire during 20s Take Cover Prep Phase; patrol into cover only
+        const firesShot = !latestPrepLockedRef.current && Math.random() < 0.35;
         const nextShotAt = firesShot ? now : bot.lastShotAt;
 
         if (isFirebaseRoom && activeRoomCode) {
@@ -913,6 +984,7 @@ export default function App() {
       mode: '2v2',
       fillWithBots: true,
       status: 'lobby',
+      matchStartTimestamp: 0,
       zoneCenterLat: freshZone.center.lat,
       zoneCenterLng: freshZone.center.lng,
       zoneRadius: freshZone.radiusMeters,
@@ -1024,7 +1096,12 @@ export default function App() {
     if (!roomData) return;
     setStartingMatch(true);
     try {
-      matchStartTimeRef.current = Date.now();
+      const now = Date.now();
+      const syncedStartTs = createMatchStartTimestamp(now, prepDurationMs);
+      matchStartTimeRef.current = now;
+      lastPrepBeepSecRef.current = null;
+      setPrepClockMs(now);
+      setMatchStartTimestamp(syncedStartTs);
       const origin = latestCoordsRef.current;
 
       if (isLocal2v2) {
@@ -1042,17 +1119,26 @@ export default function App() {
           damageDealt: 0,
         }));
         setRemotePlayers(fullRoster);
-        setRoomData((prev) => (prev ? { ...prev, status: 'playing', winnerTeam: 'none' } : prev));
+        setRoomData((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'playing',
+                matchStartTimestamp: syncedStartTs,
+                winnerTeam: 'none',
+              }
+            : prev,
+        );
         setPlayer(createInitialPlayerState());
         setSelfKnockedDown(false);
         setSelfBleedOutEndsAt(0);
         setHeadingDeg(352);
         setKillFeed([
           {
-            id: `start-2v2-${Date.now()}`,
-            text: `2v2 Team Battle live! Team Alpha vs Team Bravo · Friendly Fire OFF`,
+            id: `start-2v2-${now}`,
+            text: `TAKE COVER! ${Math.round(prepDurationMs / 1000)}s preparation phase — weapons locked`,
             kind: 'system',
-            timestamp: Date.now(),
+            timestamp: now,
           },
         ]);
         setPhase('playing');
@@ -1063,12 +1149,12 @@ export default function App() {
       if (roomData.mode === '2v2' && roomData.fillWithBots) {
         await sync2v2BotsForStart(activeRoomCode, latestRemotePlayersRef.current, origin);
       }
-      await startMultiplayerMatch(activeRoomCode, latestZoneRef.current);
+      await startMultiplayerMatch(activeRoomCode, latestZoneRef.current, syncedStartTs);
       await broadcastKillFeedEvent(activeRoomCode, {
         text:
           roomData.mode === '2v2'
-            ? `2v2 Match ${activeRoomCode} deployed · Team Alpha vs Team Bravo`
-            : `Match ${activeRoomCode} deployed · Safe Zone 60m`,
+            ? `TAKE COVER! 2v2 Match ${activeRoomCode} — 20s prep phase`
+            : `TAKE COVER! Match ${activeRoomCode} — 20s prep phase`,
         kind: 'system',
       });
       setPhase('playing');
@@ -1077,7 +1163,7 @@ export default function App() {
     } finally {
       setStartingMatch(false);
     }
-  }, [roomData, isLocal2v2, activeRoomCode]);
+  }, [roomData, isLocal2v2, activeRoomCode, prepDurationMs]);
 
   // Return to Lobby (Rematch for same 4 players)
   const handleReturnToLobby = useCallback(async () => {
@@ -1090,6 +1176,7 @@ export default function App() {
       setPlayer(createInitialPlayerState());
       setSelfKnockedDown(false);
       setSelfBleedOutEndsAt(0);
+      setMatchStartTimestamp(0);
       setMatchStats(null);
       setScoped(false);
       setReloading(false);
@@ -1116,6 +1203,7 @@ export default function App() {
             ? {
                 ...prev,
                 status: 'lobby',
+                matchStartTimestamp: 0,
                 winnerId: '',
                 winnerName: '',
                 winnerTeam: 'none',
@@ -1139,6 +1227,8 @@ export default function App() {
   }, [roomData, isLocal2v2, activeRoomCode, isRoomHost]);
 
   const handleStartSoloPractice = useCallback(() => {
+    const now = Date.now();
+    const syncedStartTs = createMatchStartTimestamp(now, prepDurationMs);
     setLobbyError(null);
     setActiveRoomCode(null);
     setIsLocal2v2(false);
@@ -1153,10 +1243,10 @@ export default function App() {
     setSimulatedTargets(createSimulatedTargets());
     setKillFeed([
       {
-        id: `start-${Date.now()}`,
-        text: 'Dropzone live · 8 AR loot crates deployed within 45m',
+        id: `start-${now}`,
+        text: `TAKE COVER! ${Math.round(prepDurationMs / 1000)}s prep phase — grab loot & find cover`,
         kind: 'system',
-        timestamp: Date.now(),
+        timestamp: now,
       },
     ]);
     setMatchStats(null);
@@ -1165,9 +1255,12 @@ export default function App() {
     setBackpackOpen(false);
     setSmokeEffectId(0);
     setReloading(false);
-    matchStartTimeRef.current = Date.now();
+    lastPrepBeepSecRef.current = null;
+    setPrepClockMs(now);
+    setMatchStartTimestamp(syncedStartTs);
+    matchStartTimeRef.current = now;
     setPhase('playing');
-  }, []);
+  }, [prepDurationMs]);
 
   const handleExitToTitle = useCallback(() => {
     setActiveRoomCode(null);
@@ -1182,10 +1275,49 @@ export default function App() {
     setSelfKnockedDown(false);
     setSelfBleedOutEndsAt(0);
     setRevivingProgress(0);
+    setMatchStartTimestamp(0);
     setPhase('title');
   }, []);
 
-  // Blue Zone Countdown + Hazard Tick (every 500ms while playing)
+  // 20-Second Synced Preparation Phase Ticker (auto-stops after 1.5s Combat Live flash)
+  useEffect(() => {
+    if (phase !== 'playing' || effectiveMatchStartTs <= 0) return;
+    const stopAfterMs = effectiveMatchStartTs + COMBAT_LIVE_FLASH_MS + 150;
+    if (Date.now() >= stopAfterMs) {
+      setPrepClockMs(Date.now());
+      return;
+    }
+
+    setPrepClockMs(Date.now());
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setPrepClockMs(now);
+      if (now >= stopAfterMs) {
+        window.clearInterval(id);
+      }
+    }, 100);
+
+    return () => window.clearInterval(id);
+  }, [phase, effectiveMatchStartTs]);
+
+  // Final 5-second Web Audio countdown beeps (5, 4, 3, 2, 1)
+  useEffect(() => {
+    if (phase !== 'playing' || !prepState.isPrepPhase || prepState.beepSecond === null) return;
+    if (lastPrepBeepSecRef.current === prepState.beepSecond) return;
+    lastPrepBeepSecRef.current = prepState.beepSecond;
+    tacticalAudio.playPrepCountdownBeep(prepState.beepSecond);
+  }, [phase, prepState.isPrepPhase, prepState.beepSecond]);
+
+  // Sharp Web Audio horn/siren + combat-live log the instant countdown hits 0
+  useEffect(() => {
+    if (phase !== 'playing' || !prepState.isCombatLiveFlash || effectiveMatchStartTs <= 0) return;
+    if (combatLiveHornForTsRef.current === effectiveMatchStartTs) return;
+    combatLiveHornForTsRef.current = effectiveMatchStartTs;
+    tacticalAudio.playCombatLiveHorn();
+    pushLocalFeed('COMBAT LIVE — ENGAGE! Weapons unlocked & Blue Zone active!', 'system');
+  }, [phase, prepState.isCombatLiveFlash, effectiveMatchStartTs, pushLocalFeed]);
+
+  // Blue Zone Countdown + Hazard Tick (every 500ms while playing; paused during 20s Prep Phase)
   useEffect(() => {
     if (phase !== 'playing') return;
 
@@ -1193,6 +1325,9 @@ export default function App() {
     const dtSec = tickMs / 1000;
 
     const id = window.setInterval(() => {
+      // Do not shrink Blue Zone or deal zone damage during the 20s Take Cover Prep Phase
+      if (latestPrepLockedRef.current) return;
+
       setZone((prev) => {
         const { nextZone, shrunk } = advanceBlueZone(prev, dtSec);
         if (shrunk) {
@@ -1240,6 +1375,7 @@ export default function App() {
         if (Date.now() - lastZoneWarningSoundRef.current >= 2400) {
           lastZoneWarningSoundRef.current = Date.now();
           tacticalAudio.playZoneWarning();
+          deshiVoice.trigger('zone_low_hp');
         }
         const nextPlayer = { ...currentPlayer, hp: hazard.nextHp };
         setPlayer(nextPlayer);
@@ -1263,6 +1399,7 @@ export default function App() {
                 bleedOutEndsAt: outcome.nextBleedOutEndsAt,
               });
               if (outcome.newlyKnockedDown) {
+                deshiVoice.trigger('elimination');
                 pushLocalFeed(`${playerName} was KNOCKED DOWN by the Blue Zone!`, 'zone');
               }
             }
@@ -1436,9 +1573,17 @@ export default function App() {
 
   const crosshairLocked = personInCrosshair || Boolean(alignedEnemyTarget);
 
-  // Fire Handler (3D Recoil + Haptics + MediaPipe Selfie Segmenter + 2v2 No-Friendly-Fire & Knockdown)
+  // Fire Handler (Locked during 20s Prep Phase; 3D Recoil + Haptics + MediaPipe Selfie Segmenter + 2v2 No-Friendly-Fire & Knockdown)
   const handleFire = useCallback(async () => {
-    if (phase !== 'playing' || reloading || mapExpanded || selfKnockedDown) return;
+    if (
+      phase !== 'playing' ||
+      reloading ||
+      mapExpanded ||
+      selfKnockedDown ||
+      latestPrepLockedRef.current
+    ) {
+      return;
+    }
 
     const currentPlayer = latestPlayerRef.current;
     const activeWeapon = currentPlayer.weapons[currentPlayer.activeWeaponIndex];
@@ -1520,11 +1665,21 @@ export default function App() {
         const realOpponent = roster.find((x) => x.uid === targetMatch.player.uid);
         if (!realOpponent) return;
 
+        // Track consecutive hit streak for "আরো জোরে মার শালারে!"
+        const nextStreak = now - lastHitAtRef.current <= 5000 ? consecutiveHitsRef.current + 1 : 1;
+        consecutiveHitsRef.current = nextStreak;
+        lastHitAtRef.current = now;
+
         if (roomData.mode === '2v2') {
           const outcome = resolve2v2Damage(realOpponent, roster, spec.damage, now);
           setHitIsElimination(outcome.eliminated || outcome.newlyKnockedDown);
           setHitMarkerId((n) => n + 1);
           tacticalAudio.playHitMarker(outcome.eliminated || outcome.newlyKnockedDown);
+          if (outcome.eliminated || outcome.newlyKnockedDown) {
+            deshiVoice.trigger('elimination');
+          } else {
+            deshiVoice.trigger('hit', { consecutiveHits: nextStreak, damage: spec.damage });
+          }
 
           const nextDamageDealt = shot.nextState.damageDealt;
           const nextElims = outcome.eliminated
@@ -1621,6 +1776,11 @@ export default function App() {
           setHitIsElimination(dmg.eliminated);
           setHitMarkerId((n) => n + 1);
           tacticalAudio.playHitMarker(dmg.eliminated);
+          if (dmg.eliminated) {
+            deshiVoice.trigger('elimination');
+          } else {
+            deshiVoice.trigger('hit', { consecutiveHits: nextStreak, damage: spec.damage });
+          }
 
           if (activeRoomCode) {
             void registerMultiplayerHit(
@@ -1653,6 +1813,7 @@ export default function App() {
           }
         }
       } else {
+        consecutiveHitsRef.current = 0;
         setCoverHitId((n) => n + 1);
         tacticalAudio.playCoverHit();
       }
@@ -1672,6 +1833,10 @@ export default function App() {
     setPlayer(shot.nextState);
 
     if (hitConfirmed) {
+      const nextStreak = now - lastHitAtRef.current <= 5000 ? consecutiveHitsRef.current + 1 : 1;
+      consecutiveHitsRef.current = nextStreak;
+      lastHitAtRef.current = now;
+
       let eliminatedNow = shot.eliminated;
       if (simTarget) {
         const remaining = simTarget.hp - spec.damage;
@@ -1688,6 +1853,11 @@ export default function App() {
       setHitIsElimination(eliminatedNow);
       setHitMarkerId((n) => n + 1);
       tacticalAudio.playHitMarker(eliminatedNow);
+      if (eliminatedNow) {
+        deshiVoice.trigger('elimination');
+      } else {
+        deshiVoice.trigger('hit', { consecutiveHits: nextStreak, damage: spec.damage });
+      }
 
       if (eliminatedNow) {
         const label = simTarget ? simTarget.name : 'Hostile Target';
@@ -1704,6 +1874,7 @@ export default function App() {
         pushLocalFeed(`Hit ${label} -${spec.damage} HP [${spec.name}]`, 'hit');
       }
     } else {
+      consecutiveHitsRef.current = 0;
       setCoverHitId((n) => n + 1);
       tacticalAudio.playCoverHit();
     }
@@ -1749,6 +1920,7 @@ export default function App() {
     setReloading(true);
     setScoped(false);
     setReloadSeq((n) => n + 1);
+    deshiVoice.trigger('reload');
 
     // Safety fallback timer in case WebGL is unavailable on a device
     if (reloadFallbackTimerRef.current) window.clearTimeout(reloadFallbackTimerRef.current);
@@ -1762,6 +1934,7 @@ export default function App() {
       if (reloadFallbackTimerRef.current) window.clearTimeout(reloadFallbackTimerRef.current);
       if (smokeTimerRef.current) window.clearTimeout(smokeTimerRef.current);
       if (friendlyWarningTimerRef.current) window.clearTimeout(friendlyWarningTimerRef.current);
+      if (voiceCalloutTimerRef.current) window.clearTimeout(voiceCalloutTimerRef.current);
       if (reviveIntervalRef.current) window.clearInterval(reviveIntervalRef.current);
     };
   }, []);
@@ -1794,6 +1967,7 @@ export default function App() {
     const res = applyMedkitHeal(latestPlayerRef.current);
     if (!res.healed) return;
     tacticalAudio.playHeal();
+    deshiVoice.trigger('medkit');
     setPlayer(res.nextState);
     pushLocalFeed(`Used Medkit (+${res.amount} HP)`, 'loot');
     if (activeRoomCode || isLocal2v2) {
@@ -1807,6 +1981,7 @@ export default function App() {
     const res = applySmokeGrenade(latestPlayerRef.current);
     if (!res.thrown) return;
     tacticalAudio.playSmokeGrenade();
+    deshiVoice.trigger('smoke');
     setPlayer(res.nextState);
     setSmokeEffectId((n) => n + 1);
     if (smokeTimerRef.current) window.clearTimeout(smokeTimerRef.current);
@@ -1877,6 +2052,14 @@ export default function App() {
     setMuted((prev) => {
       const next = !prev;
       tacticalAudio.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleDeshiVoice = useCallback(() => {
+    setDeshiVoiceEnabled((prev) => {
+      const next = !prev;
+      deshiVoice.setEnabled(next);
       return next;
     });
   }, []);
@@ -2051,8 +2234,8 @@ export default function App() {
             />
           )}
 
-          {/* Shrinking Blue Zone Edge Vignette Pulse */}
-          {isOutsideZone && (
+          {/* Shrinking Blue Zone Edge Vignette Pulse (suppressed during 20s Prep Phase) */}
+          {isOutsideZone && !prepState.blueZonePaused && (
             <div
               data-testid="blue-zone-vignette"
               aria-hidden="true"
@@ -2142,6 +2325,7 @@ export default function App() {
             zonePhase={zone.phase}
             isOutsideZone={isOutsideZone}
             distanceFromZoneEdge={distanceFromZoneEdge}
+            prepPaused={prepState.blueZonePaused}
             teamScoreboard={
               teamCounts
                 ? {
@@ -2152,6 +2336,17 @@ export default function App() {
                 : null
             }
           />
+
+          {/* 20-Second "TAKE COVER" Preparation Countdown & 1.5s "COMBAT LIVE — ENGAGE!" Flash */}
+          {!mapExpanded && (
+            <PrepPhaseBanner
+              isPrepPhase={prepState.isPrepPhase}
+              isCombatLiveFlash={prepState.isCombatLiveFlash}
+              remainingSeconds={prepState.remainingSeconds}
+              progressRatio={prepState.progressRatio}
+              simulatorMode={simulatorMode}
+            />
+          )}
 
           {/* Top Right: Compact Leaflet Mini-Map (Cyan Teammate Arrow + 3s Enemy Gunshot Pings in 2v2) */}
           <TacticalMap
@@ -2209,12 +2404,18 @@ export default function App() {
             />
           )}
 
+          {/* Floating Bangla Combat Voice Callout Badge */}
+          {!mapExpanded && phase === 'playing' && (
+            <VoiceCalloutBadge callout={voiceCallout} />
+          )}
+
           {/* Bottom Center (Ultra-Compact Shield & HP) + Bottom Right (Vertical RLD / 2X / FIRE Column) */}
           {!mapExpanded && (
             <WeaponHud
               player={player}
               scoped={scoped}
               reloading={reloading || selfKnockedDown}
+              weaponsLocked={prepState.weaponsLocked || selfKnockedDown}
               onFire={() => void handleFire()}
               onReload={handleReload}
               onToggleScope={() => setScoped((s) => !s)}
@@ -2232,6 +2433,8 @@ export default function App() {
           onToggleDebugBoxes={() => setShowDebugBoxes((d) => !d)}
           muted={muted}
           onToggleMute={handleToggleMute}
+          deshiVoiceEnabled={deshiVoiceEnabled}
+          onToggleDeshiVoice={handleToggleDeshiVoice}
           isMultiplayer={isFirebaseRoom || isLocal2v2}
           roomCode={roomData?.code ?? activeRoomCode}
           onResume={() => setPhase('playing')}

@@ -82,13 +82,37 @@ class TacticalAudioEngine {
     osc.frequency.exponentialRampToValueAtTime(p.punchEnd, now + p.noiseDur * 0.8);
 
     const oscGain = ctx.createGain();
-    oscGain.gain.setValueAtTime(p.gain * 0.9, now);
+    oscGain.gain.setValueAtTime(p.gain * 0.85, now);
     oscGain.gain.exponentialRampToValueAtTime(0.001, now + p.noiseDur * 0.85);
 
     osc.connect(oscGain);
     oscGain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + p.noiseDur * 0.9);
+
+    // Deep Punchy Firing Beat (60Hz-90Hz sub-kick bass-drop layered underneath gunshot crack)
+    const bassBeat = ctx.createOscillator();
+    bassBeat.type = 'sine';
+    const beatTopHz = weaponId === 'awm' ? 88 : weaponId === 'akm' ? 86 : weaponId === 'm416' ? 84 : 90;
+    const beatBottomHz = weaponId === 'awm' ? 54 : weaponId === 'akm' ? 58 : 62;
+    const beatDur = weaponId === 'awm' ? 0.24 : 0.145;
+    bassBeat.frequency.setValueAtTime(beatTopHz * pitchJitter, now);
+    bassBeat.frequency.exponentialRampToValueAtTime(beatBottomHz, now + beatDur * 0.72);
+
+    const bassFilter = ctx.createBiquadFilter();
+    bassFilter.type = 'lowpass';
+    bassFilter.frequency.setValueAtTime(140, now);
+
+    const bassGain = ctx.createGain();
+    bassGain.gain.setValueAtTime(0.001, now);
+    bassGain.gain.linearRampToValueAtTime(Math.min(0.62, p.gain * 1.45), now + 0.006);
+    bassGain.gain.exponentialRampToValueAtTime(0.001, now + beatDur);
+
+    bassBeat.connect(bassFilter);
+    bassFilter.connect(bassGain);
+    bassGain.connect(ctx.destination);
+    bassBeat.start(now);
+    bassBeat.stop(now + beatDur + 0.015);
   }
 
   public playEmptyClick(): void {
@@ -399,6 +423,63 @@ class TacticalAudioEngine {
     hissGain.connect(ctx.destination);
     hiss.start(now + 0.03);
     hiss.stop(now + 1.18);
+  }
+
+  /** Subtle tactical radar beep for final 5 seconds (5, 4, 3, 2, 1) of Prep Phase. */
+  public playPrepCountdownBeep(secondsLeft: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const clamped = Math.max(1, Math.min(5, Math.round(secondsLeft)));
+    // Gently rise in pitch as timer approaches 1s
+    const freq = 660 + (5 - clamped) * 65;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  /** Sharp tactical horn / siren blast when Prep Phase hits 0 and combat unlocks. */
+  public playCombatLiveHorn(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const freqs = [293.66, 440, 587.33]; // D4 + A4 + D5 tactical air-horn chord
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(920, now);
+    filter.frequency.exponentialRampToValueAtTime(640, now + 0.65);
+    filter.Q.value = 1.4;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.001, now);
+    masterGain.gain.linearRampToValueAtTime(0.24, now + 0.035);
+    masterGain.gain.setValueAtTime(0.22, now + 0.42);
+    masterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+
+    filter.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    for (const f of freqs) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f * 0.96, now);
+      osc.frequency.linearRampToValueAtTime(f, now + 0.06);
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(now + 0.8);
+    }
   }
 }
 

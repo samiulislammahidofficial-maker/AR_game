@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Crosshair, Heart, RotateCw, Shield, ZoomIn } from 'lucide-react';
+import { Crosshair, Heart, Lock, RotateCw, Shield, ZoomIn } from 'lucide-react';
 import { WEAPON_SPECS } from '../game/combat';
 import type { PlayerState } from '../types/game';
 
@@ -7,6 +7,7 @@ interface WeaponHudProps {
   player: PlayerState;
   scoped: boolean;
   reloading: boolean;
+  weaponsLocked?: boolean;
   onFire: () => void;
   onReload: () => void;
   onToggleScope: () => void;
@@ -16,6 +17,7 @@ export const WeaponHud: React.FC<WeaponHudProps> = ({
   player,
   scoped,
   reloading,
+  weaponsLocked = false,
   onFire,
   onReload,
   onToggleScope,
@@ -148,22 +150,44 @@ export const WeaponHud: React.FC<WeaponHudProps> = ({
           <span className="font-mono-num text-[10px] font-bold leading-none mt-0.5">2X</span>
         </button>
 
-        {/* 3. Bottom: Large Red Circular Fire Button (FIRE) */}
+        {/* 3. Bottom: Large Red Circular Fire Button (Dimmed + LOCKED during 20s Prep Phase) */}
         <button
           type="button"
           tabIndex={-1}
+          disabled={weaponsLocked}
+          data-testid="fire-button"
+          data-locked={weaponsLocked ? 'true' : 'false'}
           onClick={(e) => {
             e.currentTarget.blur();
-            onFire();
+            if (!weaponsLocked) onFire();
           }}
-          aria-label="Fire weapon"
-          style={{ boxShadow: '0 0 22px rgba(239, 68, 68, 0.45)' }}
-          className="w-[74px] h-[74px] sm:w-[82px] sm:h-[82px] rounded-full bg-red-600/90 hover:bg-red-500 active:scale-92 border-4 border-amber-300/90 text-white flex flex-col items-center justify-center transition-transform cursor-pointer"
+          aria-label={weaponsLocked ? 'Weapons locked during preparation phase' : 'Fire weapon'}
+          style={
+            weaponsLocked
+              ? undefined
+              : { boxShadow: '0 0 22px rgba(239, 68, 68, 0.45)' }
+          }
+          className={`w-[74px] h-[74px] sm:w-[82px] sm:h-[82px] rounded-full border-4 flex flex-col items-center justify-center transition-all ${
+            weaponsLocked
+              ? 'bg-slate-900/80 border-amber-400/55 text-amber-200/85 opacity-75 cursor-not-allowed'
+              : 'bg-red-600/90 hover:bg-red-500 active:scale-92 border-amber-300/90 text-white cursor-pointer'
+          }`}
         >
-          <Crosshair className="w-7 h-7" />
-          <span className="font-display text-xs font-extrabold tracking-widest uppercase leading-none mt-0.5">
-            FIRE
-          </span>
+          {weaponsLocked ? (
+            <>
+              <Lock className="w-6 h-6 text-amber-300" aria-hidden="true" />
+              <span className="font-display text-[11px] font-extrabold tracking-widest uppercase leading-none mt-1 text-amber-300">
+                LOCKED
+              </span>
+            </>
+          ) : (
+            <>
+              <Crosshair className="w-7 h-7" aria-hidden="true" />
+              <span className="font-display text-xs font-extrabold tracking-widest uppercase leading-none mt-0.5">
+                FIRE
+              </span>
+            </>
+          )}
         </button>
       </div>
     </>

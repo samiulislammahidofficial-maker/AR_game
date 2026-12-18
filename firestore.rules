@@ -61,12 +61,12 @@ service cloud.firestore {
     // --- Validation Blueprints (Anti-Update-Gap) ---
     function isValidRoom(data, roomId) {
       return data.keys().hasAll([
-          'code', 'hostId', 'mode', 'fillWithBots', 'status',
+          'code', 'hostId', 'mode', 'fillWithBots', 'status', 'matchStartTimestamp',
           'zoneCenterLat', 'zoneCenterLng', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink',
           'winnerId', 'winnerName', 'winnerTeam', 'playerCount', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'code', 'hostId', 'mode', 'fillWithBots', 'status',
+          'code', 'hostId', 'mode', 'fillWithBots', 'status', 'matchStartTimestamp',
           'zoneCenterLat', 'zoneCenterLng', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink',
           'winnerId', 'winnerName', 'winnerTeam', 'playerCount', 'createdAt', 'updatedAt'
         ]) &&
@@ -76,6 +76,7 @@ service cloud.firestore {
         data.mode is string && data.mode.size() <= 8 && data.mode in ['ffa', '2v2'] &&
         data.fillWithBots is bool &&
         data.status is string && data.status.size() <= 16 && data.status in ['lobby', 'playing', 'finished'] &&
+        data.matchStartTimestamp is number && data.matchStartTimestamp >= 0 && data.matchStartTimestamp <= 9999999999999 &&
         isValidLat(data.zoneCenterLat) &&
         isValidLng(data.zoneCenterLng) &&
         data.zoneRadius is number && data.zoneRadius >= 0 && data.zoneRadius <= 1000 &&
@@ -172,6 +173,7 @@ service cloud.firestore {
         isValidRoom(incoming(), roomId) &&
         incoming().hostId == request.auth.uid &&
         incoming().status == 'lobby' &&
+        incoming().matchStartTimestamp == 0 &&
         incoming().winnerId == '' &&
         incoming().winnerName == '' &&
         incoming().winnerTeam == 'none' &&
@@ -195,12 +197,12 @@ service cloud.firestore {
             incoming().status == 'lobby' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['fillWithBots', 'updatedAt'])
           ) ||
-          // Action 2: Host starts match (lobby -> playing)
+          // Action 2: Host starts match (lobby -> playing) with synced 20s Take Cover timestamp
           (
             existing().hostId == request.auth.uid &&
             existing().status == 'lobby' &&
             incoming().status == 'playing' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'zoneCenterLat', 'zoneCenterLng', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchStartTimestamp', 'zoneCenterLat', 'zoneCenterLng', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink', 'updatedAt'])
           ) ||
           // Action 3: Host syncs Blue Zone shrink state
           (
@@ -232,10 +234,11 @@ service cloud.firestore {
             existing().hostId == request.auth.uid &&
             existing().status == 'finished' &&
             incoming().status == 'lobby' &&
+            incoming().matchStartTimestamp == 0 &&
             incoming().winnerId == '' &&
             incoming().winnerName == '' &&
             incoming().winnerTeam == 'none' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerId', 'winnerName', 'winnerTeam', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchStartTimestamp', 'winnerId', 'winnerName', 'winnerTeam', 'zoneRadius', 'zonePhase', 'secondsUntilNextShrink', 'updatedAt'])
           )
         );
 
